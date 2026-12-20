@@ -7,7 +7,7 @@
 // =========================================================
 (function () {
   const KEY = 'skylab_on';
-  window.SKYFX = { on: localStorage.getItem(KEY) !== '0' };
+  window.SKYFX = { on: localStorage.getItem(KEY) !== '0', set(v) { this.on = v; localStorage.setItem(KEY, v ? '1' : '0'); } };
   const sky = document.createElement('canvas');
   sky.style.cssText = 'position:fixed;left:0;top:0;z-index:0;pointer-events:none';
   const gl = sky.getContext('webgl', { antialias: false, alpha: false });
@@ -40,17 +40,38 @@ void main() {
   vec2 p = vec2(uv.x * asp, uv.y);            // aspect-correct
   float drift = t * 0.012 + camx;
   vec3 col;
-  if (th == 4) {   // MOON: black sky, a deep twinkling star field, the Milky Way glittering across
-    col = mix(vec3(0.06, 0.08, 0.16), vec3(0.008, 0.01, 0.035), smoothstep(0.0, 0.8, uv.y));
-    vec2 q = (p + vec2(camx * 0.3, 0.0)) * 1.0;
-    float band = exp(-pow((q.y - 0.55 + (q.x - 0.9) * 0.35) * 4.0, 2.0));
-    col += vec3(0.42, 0.38, 0.62) * band * fbm(q * 5.0) * 0.55 + vec3(0.25, 0.2, 0.35) * band * fbm(q * 14.0) * 0.4;
+  if (th == 4) {   // MOON: black sky, a deep twinkling star field, and the Milky Way blazing across it
+    col = mix(vec3(0.05, 0.065, 0.13), vec3(0.006, 0.008, 0.03), smoothstep(0.0, 0.8, uv.y));
+    vec2 q = p + vec2(camx * 0.3, 0.0);
+    float across = (q.y - 0.56 + (q.x - 0.9) * 0.35);              // distance across the band
+    float band = exp(-pow(across * 3.2, 2.0)), core = exp(-pow(across * 7.0, 2.0));
+    float dust = fbm(q * 4.0 + vec2(0.0, 3.0)), fine = fbm(q * 13.0), grain = fbm(q * 34.0);
+    // glow: warm creamy core, cooler blue-violet edges, mottled with star clouds
+    col += vec3(0.38, 0.36, 0.6) * band * (0.35 + dust * 0.9) * 0.6;
+    col += vec3(0.95, 0.82, 0.6) * core * (0.25 + fine * 0.8) * 0.55;
+    col += vec3(0.8, 0.8, 1.0) * band * smoothstep(0.55, 0.85, grain) * 0.25;
+    // nebulae: soft pink and teal patches along it
+    col += vec3(0.85, 0.3, 0.55) * band * smoothstep(0.58, 0.8, fbm(q * 2.2 + 11.0)) * 0.35;
+    col += vec3(0.2, 0.7, 0.75) * band * smoothstep(0.6, 0.82, fbm(q * 2.6 + 23.0)) * 0.25;
+    // dark dust lanes winding through the middle
+    float lane = smoothstep(0.52, 0.72, fbm(vec2(q.x * 3.0, across * 9.0) + 5.0)) * exp(-pow(across * 5.0, 2.0));
+    col *= 1.0 - lane * 0.7;
+    // stars: three layers, much denser inside the band, gently twinkling
     for (int L = 0; L < 3; L++) {
       float sc = 60.0 + float(L) * 70.0; vec2 g = floor(q * sc), f = fract(q * sc) - 0.5;
-      float hs = h(g + float(L) * 17.0), on = step(0.965 - band * 0.05, hs);
+      float hs = h(g + float(L) * 17.0), on = step(0.968 - band * 0.06 - core * 0.04, hs);
       float tw = 0.6 + 0.4 * sin(t * (1.5 + hs * 4.0) + hs * 40.0);
-      col += vec3(1.0, 0.95 + hs * 0.05, 0.85 + hs * 0.2) * on * (1.0 - smoothstep(0.0, 0.18, length(f))) * tw * (1.0 - float(L) * 0.25);
+      vec3 sc2 = hs > 0.995 ? vec3(0.7, 0.8, 1.0) : (hs > 0.99 ? vec3(1.0, 0.8, 0.6) : vec3(1.0, 0.96, 0.9));
+      col += sc2 * on * (1.0 - smoothstep(0.0, 0.18, length(f))) * tw * (1.0 - float(L) * 0.25);
     }
+    // a big bright star or two with a soft cross glint
+    for (int k = 0; k < 3; k++) { vec2 sp2 = vec2(h(vec2(float(k), 3.1)) * asp, 0.45 + h(vec2(float(k), 7.7)) * 0.5); vec2 d = (p - sp2);
+      col += vec3(0.9, 0.95, 1.0) * (exp(-length(d) * 140.0) * 2.0 + (exp(-abs(d.x) * 400.0) * exp(-abs(d.y) * 30.0) + exp(-abs(d.y) * 400.0) * exp(-abs(d.x) * 30.0)) * 0.5) * (0.75 + 0.25 * sin(t * 1.3 + float(k))); }
+    // the odd shooting star
+    float cyc = floor(t / 7.0), ph = fract(t / 7.0) * 7.0;
+    if (ph < 0.8) { vec2 s0 = vec2(0.2 + h(vec2(cyc, 1.0)) * 0.6, 0.75 + h(vec2(cyc, 2.0)) * 0.2) * vec2(asp, 1.0), dir = normalize(vec2(1.0, -0.45));
+      vec2 hd = s0 + dir * ph * 0.5, rel = p - hd; float along = dot(rel, -dir), off = length(rel + dir * along);
+      col += vec3(1.0, 0.95, 0.85) * exp(-off * 900.0) * (1.0 - smoothstep(0.0, 0.18, along)) * step(0.0, along) * (1.0 - ph / 0.8) * 1.6; }
     col += sunGlow(uv, vec2(0.12, 0.9), vec3(1.0), 0.02, 0.35);
   } else if (th == 2) {   // SUNSET COAST: layered purple -> orange -> pink, glowing cloud bellies, first stars
     vec2 sp = vec2(0.5, 0.42);
@@ -102,7 +123,7 @@ void main() {
   // button
   const b = document.createElement('button');
   b.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:9999;font:bold 12px monospace;background:#120a24cc;color:#80deea;border:2px solid #80deea;border-radius:8px;padding:4px 10px';
-  document.body.appendChild(b);
+  if (window.SKYFX_BUTTON !== false) document.body.appendChild(b);
   let fps = 0;
   const label = () => b.textContent = 'SKY SHADER ' + (SKYFX.on ? 'ON' : 'OFF') + ' · ' + fps + ' fps';
   const toggle = () => { SKYFX.on = !SKYFX.on; localStorage.setItem(KEY, SKYFX.on ? '1' : '0'); label(); };

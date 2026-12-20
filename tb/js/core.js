@@ -2,7 +2,7 @@
 // CORE.JS - canvas, screen size, shared drawing helpers, storage.
 // Load this first.
 // =========================================================
-const BUILD = '2026-12-20s';
+const BUILD = '2026-12-20y';
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, SC = 1;
 // the phone's "safe area": space taken by rounded corners, the notch and the home bar

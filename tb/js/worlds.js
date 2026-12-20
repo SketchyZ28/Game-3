@@ -269,7 +269,7 @@ THEMES.snow = {
   },
   body: ['#cfdeea', '#53687c'], grass: '#cfe3f1', rail: '#6d4c41',
   sky(t) {
-    if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // (shader sky lab) the sky is drawn behind the game
+    if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // shader sky (js/sky.js) is drawn behind the game
     const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1f6fd1'); g.addColorStop(0.5, '#7fb8ec'); g.addColorStop(1, '#e6f3fc');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     const sx = W * 0.58, sy = H * 0.12, r = Math.min(W, H) * 0.045;

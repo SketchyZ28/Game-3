@@ -148,6 +148,7 @@ function rideUpdate(inp) {
   if (!airTipShown && sim.airF === 12 && !sim.crashed) { airTipShown = true; addPop('TIP: GAS IN THE AIR = NOSE UP', '#80deea', 150, 0.75); addPop('LET OFF / BRAKE = NOSE DOWN', '#80deea', 150, 0.75); }
   wheelieUpdate();
   for (const e of sim.events) {
+    if (e.k === 'zap') { addPop(['ZAPPED!', 'ZZZAP! -FUEL', 'SHOCKING!'][Math.floor(Math.random() * 3)], '#ffd740', 50, 0.9); Haptics.hit('bottom'); Sound.noise(0.2, 0.12, 3200); }
     if (e.k === 'crash') { tricks.pending = 0; Haptics.hit('crash'); const l = CRASH_LINES[e.why] || CRASH_LINES.head; addPop(l[Math.floor(Math.random() * l.length)], '#ff5252', 80, 1.1); debris = makeDebris(sim, RIDERS[riderIdx], e.why); Sound.noise(0.35, 0.18, e.why === 'water' ? 600 : 1800); Sound.blip(90, 0.4, 'sawtooth', 0.08); }
     if (e.k === 'respawn') { debris = []; addPop('REBUILT! GO GO GO', '#76ff03', 50, 0.9); Sound.blip(660, 0.08); setTimeout(() => Sound.blip(880, 0.1), 80); const m = sim.mid(); for (let k = 0; k < 16; k++) parts.push({ x: m.x + (Math.random() - 0.5) * 60, y: m.y - 40 + (Math.random() - 0.5) * 60, vx: 0, vy: -1, life: 30, max: 30, col: RIDERS[riderIdx].color, sz: 3, g: 0 }); }
     if (e.k === 'splash') { Haptics.hit('land', e.big ? 0.5 : 0.2); const pd = sim.pondAt(e.x, sim.mid().y); if (pd) for (let k = 0; k < (e.big ? 30 : 16); k++) parts.push({ x: e.x, y: pd.y, vx: (Math.random() - 0.3) * 6, vy: -Math.random() * (e.big ? 7 : 4), life: 40, max: 40, col: 'rgba(225,245,255,0.9)', sz: 3.5, g: 0.22 }); Sound.noise(0.25, 0.1, 2500); }
@@ -222,7 +223,8 @@ const SCREENS = {
     { label: 'TOUCH & TILT (iPad / phone)', ok: () => openScreen('tilt') },
     { label: 'VIBRATION & RUMBLE', ok: () => openScreen('haptics') },
     { label: 'RECORDS', ok: () => openScreen('records') },
-    { label: () => 'SOUND MIXER' + (Sound.muted ? ': OFF' : ''), ok: () => openScreen('mixer') }
+    { label: () => 'SOUND MIXER' + (Sound.muted ? ': OFF' : ''), ok: () => openScreen('mixer') },
+    { label: () => 'SKY: ' + (window.SKYFX && SKYFX.on ? 'SHADER' : 'CLASSIC'), ok: () => window.SKYFX && SKYFX.set(!SKYFX.on) }
   ] }),
   track: () => ({ title: 'PICK A TRACK', back: () => openScreen('title'), rows: [
     { carousel: 'track', label: () => TRACKS[trackIdx].name, left: () => { loadTrack((trackIdx + TRACKS.length - 1) % TRACKS.length); }, right: () => { loadTrack((trackIdx + 1) % TRACKS.length); }, ok: () => openScreen('rider') },

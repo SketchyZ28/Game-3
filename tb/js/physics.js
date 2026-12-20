@@ -157,7 +157,7 @@ function createSim(track, bike) {
     contact: [false, false], normals: [null, null], spin: [0, 0], spinV: [0, 0], wind: 0, inWind: false,
     events: [], speed: 0, gas: 0, lean: 0, body: 0, drive: 0, accS: 0, onSurf: ['dirt', 'dirt'],
     comp: [0.3, 0.3], bottomed: 0, rev: 0, leanHold: 0, leanDir: 0, pull: 0, skim: [false, false], wet: false, sunkF: 0,
-    jet: 0, jetOn: false, lastCp: null, skyIdx: 0, ringsGot: new Set()
+    jet: 0, jetOn: false, jetOnPrev: false, jetA: null, zapCd: 0, lastCp: null, skyIdx: 0, ringsGot: new Set()
   };
   // the bike frame's position + direction
   function frame() {
@@ -251,9 +251,21 @@ function createSim(track, bike) {
     const onGround = S.contact[0] || S.contact[1];
     if (!(S.jet > 0 && gas > 0.1 && !S.crashed && !S.finished && (!onGround || S.lean < -0.5))) return;   // on the ground: lean back + gas to take off
     const f = frame(); let dx = -f.nx * 0.9 + f.ux * 0.45, dy = -f.ny * 0.9 + f.uy * 0.45; const L = Math.hypot(dx, dy); dx /= L; dy /= L;
-    for (const q of S.p) { q.x += dx * JET_THRUST * gas; q.y += dy * JET_THRUST * gas; q.px += (q.x - q.px) * 0.004; q.py += (q.y - q.py) * 0.004; }   // (+ a little air drag)
+    // the nozzle doesn't snap to where the bike points: it swings round smoothly (no twitchy steering)
+    // ...and it leans partly toward straight up, so the push on the rider's back always has something to pull the bike back to
+    const bx = dx * 0.6, by = dy * 0.6 - 0.4, want = Math.atan2(by, bx); if (S.jetA == null || !S.jetOnPrev) S.jetA = want;
+    let da = want - S.jetA; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+    S.jetA += da * 0.07; dx = Math.cos(S.jetA); dy = Math.sin(S.jetA);
+    // the pack sits on the rider's back, up above the centre of mass: most of the push goes in there, so the bike
+    // hangs under it like a pendulum (it wants to stay upright and takes longer to swing round)
+    const share = [0.55, 0.55, 2.8, 0.55, 0.55], k = JET_THRUST * gas;
+    S.p.forEach((q, i) => { q.x += dx * k * share[i]; q.y += dy * k * share[i]; q.px += (q.x - q.px) * 0.004; q.py += (q.y - q.py) * 0.004; });   // (+ a little air drag)
+    // and it steadies the spin a little while you're thrusting (let go of the gas to flip)
+    if (!onGround) { const vx = S.p.reduce((s, q) => s + q.x - q.px, 0) / S.p.length, vy = S.p.reduce((s, q) => s + q.y - q.py, 0) / S.p.length;
+      for (const q of S.p) { q.px += ((q.x - q.px) - vx) * 0.1; q.py += ((q.y - q.py) - vy) * 0.1; } }
     S.jet = Math.max(0, S.jet - 0.5 * gas); S.jetOn = true;
   }
+  function jetEnd() { S.jetOnPrev = S.jetOn; }
 
   // ---------- WATER ----------
   // Ponds: fast enough and the wheels skim on top (hydroplaning), too slow and they sink in.
@@ -285,7 +297,7 @@ function createSim(track, bike) {
       q.x += vx + S.wind * (q === H ? 1.6 : 1); q.y += vy + G;
     }
     waterForces();
-    jetThrust(S.crashed || S.finished ? 0 : inp.gas);
+    jetThrust(S.crashed || S.finished ? 0 : inp.gas); jetEnd();
     const alive = !S.crashed && !S.finished;
     S.brakeIn = alive ? inp.brake : 0;
     const gas = alive ? inp.gas : 0, brake = alive ? inp.brake : 0, lean = alive ? inp.lean : 0;
@@ -459,7 +471,10 @@ function createSim(track, bike) {
       const near2 = (p, r) => S.p.some(q => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < r * r);
       for (const j of T.M.jetpacks) if (S.jet < JET_MAX - 20 && near2(j, 70)) { const had = S.jet > 0; S.jet = JET_MAX; S.events.push({ k: 'jetpack', had }); }
       T.M.rings.forEach((r, i) => { if (!S.ringsGot.has(i) && near2(r, r.r)) { S.ringsGot.add(i); S.jet = Math.min(JET_MAX, S.jet + 130); S.events.push({ k: 'ring' }); } });
-      for (const hz of T.M.hazards) { const hy = hz.y + Math.sin(S.t * hz.spd) * hz.amp; if (S.p.some((q, i) => (q.x - hz.x) ** 2 + (q.y - hy) ** 2 < (hz.r + (i < 2 ? q.r * 0.8 : 10)) ** 2)) { crash('saw'); break; } }
+      // storm clouds: fly into one and it zaps you (knocks you down, costs fuel) but doesn't crash you
+      if (S.zapCd > 0) S.zapCd--;
+      else for (const hz of T.M.hazards) { const hy = hz.y + Math.sin(S.t * hz.spd) * hz.amp; if (S.p.some((q, i) => (q.x - hz.x) ** 2 + (q.y - hy) ** 2 < (hz.r + (i < 2 ? q.r * 0.8 : 10)) ** 2)) {
+        S.zapCd = 45; S.jet = Math.max(0, S.jet - 80); for (const q of S.p) { q.py -= 2.2; q.px += 0.6; } S.events.push({ k: 'zap' }); break; } }
     }
     // checkpoints / finish
     const cps = T.M.checkpoints;

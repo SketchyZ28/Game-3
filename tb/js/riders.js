@@ -79,10 +79,16 @@ function drawCritterHead(kind, v, t, scared, hype) {
     ctx.strokeStyle = BL; ctx.lineWidth = 1.6; ctx.fillStyle = FACE;
     ctx.beginPath(); ctx.moveTo(-10, 2); ctx.quadraticCurveTo(-12, -6, -5, -8.5); ctx.lineTo(5, -8.5); ctx.quadraticCurveTo(12.5, -6, 11.5, 2); ctx.quadraticCurveTo(10, 9, 0.5, 9.5); ctx.quadraticCurveTo(-9, 9, -10, 2); ctx.fill(); ctx.stroke();
     const big = scared ? 1.25 : 1;
+    // every few seconds he side-eyes to the left (like in the kids' drawing), holds it, and looks back
+    // glide over (~half a second), hold, glide back: the mirror image of where he normally looks
+    const cyc = t % 360, gl = scared ? 0 : Math.min(1, Math.max(0, Math.min((cyc - 190) / 28, (318 - cyc) / 28)));
+    const look = 1.9 - 3.8 * gl * gl * (3 - 2 * gl);
     [[-4.6, 0], [4.8, 0]].forEach(([ex, ey]) => {   // white eyes, pupils with the deep blue ring, glancing forward
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(ex, ey, 3.6 * big, 2.7 * big, 0, 0, 7); ctx.fill(); ctx.strokeStyle = BL; ctx.lineWidth = 1.1; ctx.stroke();
-      ctx.fillStyle = '#1a1a22'; ctx.beginPath(); ctx.arc(ex + 1.6, ey, 2.1 * big, 0, 7); ctx.fill(); ctx.strokeStyle = BL; ctx.lineWidth = 0.9; ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex + 1.1, ey - 0.8, 0.55, 0, 7); ctx.fill();
+      ctx.save(); ctx.beginPath(); ctx.ellipse(ex, ey, 3.6 * big, 2.7 * big, 0, 0, 7); ctx.clip();   // the pupil tucks right into the corner of the eye
+      ctx.fillStyle = '#1a1a22'; ctx.beginPath(); ctx.arc(ex + look, ey, 2.1 * big, 0, 7); ctx.fill(); ctx.strokeStyle = BL; ctx.lineWidth = 0.9; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex + look - 0.5, ey - 0.8, 0.55, 0, 7); ctx.fill();
+      ctx.restore(); ctx.strokeStyle = BL; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.ellipse(ex, ey, 3.6 * big, 2.7 * big, 0, 0, 7); ctx.stroke();
     });
     ctx.strokeStyle = '#1a1a22'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(-5.6, -4.4); ctx.lineTo(-4.6, -4.2); ctx.moveTo(3.8, -4.8); ctx.lineTo(4.8, -5.3); ctx.stroke();   // little brows
     ctx.strokeStyle = BL; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(-1.6, 4.6); ctx.lineTo(-0.6, 4.2); ctx.moveTo(0.6, 6.6); ctx.quadraticCurveTo(2.4, 5.8, 3.4, 3.8); ctx.stroke();   // the smirk

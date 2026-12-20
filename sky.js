@@ -15,7 +15,7 @@
   const VS = 'attribute vec2 p; varying vec2 v; void main(){ v = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }';
   const FS = `
 precision highp float;
-varying vec2 v; uniform float t, asp, camx, camy; uniform int th;
+varying vec2 v; uniform float t, asp, camx, camy; uniform int th; uniform vec3 glow;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
 float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * n(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
@@ -96,6 +96,7 @@ void main() {
       col += vec3(0.9, 0.95, 1.0) * (exp(-length(d) * 140.0) * 2.0 + (exp(-abs(d.x) * 400.0) * exp(-abs(d.y) * 30.0) + exp(-abs(d.y) * 400.0) * exp(-abs(d.x) * 30.0)) * 0.5) * (0.75 + 0.25 * sin(t * 1.3 + float(k))); }
     col += shootingStar(p);
     col += sunGlow(uv, vec2(0.12, 0.9), vec3(1.0), 0.02, 0.35);
+    col += glow * pow(1.0 - uv.y, 2.2) * 0.9;   // a stage's own coloured haze rising from the horizon (Spare Parts Smash)
   } else if (th == 6) {   // SPARE PARTS SMASH COASTAL TRAIL: synthwave dusk with the Milky Way overhead (the game keeps its striped sun)
     float y = 1.0 - uv.y;   // 0 at the top
     col = mix(vec3(0.07, 0.024, 0.14), vec3(0.23, 0.06, 0.29), smoothstep(0.0, 0.45, y));
@@ -154,7 +155,7 @@ void main() {
   const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
-  const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th']) U[k] = gl.getUniformLocation(prog, k);
+  const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th', 'glow']) U[k] = gl.getUniformLocation(prog, k);
   const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5, synth: 6 };
 
   // button
@@ -175,16 +176,18 @@ void main() {
       if (game) { if (getComputedStyle(game).position === 'static') game.style.position = 'relative'; game.style.zIndex = '1'; game.before(sky); } }
     if (!game) return;
     // which sky: the game can say (Spare Parts Smash: only during the trail), else Throttle Bots' current world
-    let name = null; try { name = window.SKYFX_THEME ? window.SKYFX_THEME() : trackDef.theme; } catch (e) {}
+    // it may also hand back { n: theme, frac: how much of the canvas is sky, glow: [r,g,b] }
+    let name = null, frac = 1, glow = [0, 0, 0]; try { name = window.SKYFX_THEME ? window.SKYFX_THEME() : trackDef.theme; } catch (e) {}
+    if (name && typeof name === 'object') { frac = name.frac || 1; glow = name.glow || glow; name = name.n; }
     const show = SKYFX.on && name != null;
     sky.style.display = show ? 'block' : 'none'; if (!show) return;
     SKYFX.ready = true;
-    const r = game.getBoundingClientRect(), w = Math.max(2, Math.round(r.width * 0.5)), hh = Math.max(2, Math.round(r.height * 0.5));   // half resolution: soft clouds don't need sharp pixels
+    const g0 = game.getBoundingClientRect(), r = { left: g0.left, top: g0.top, width: g0.width, height: g0.height * frac }, w = Math.max(2, Math.round(r.width * 0.5)), hh = Math.max(2, Math.round(r.height * 0.5));   // half resolution: soft clouds don't need sharp pixels
     if (sky.width !== w || sky.height !== hh) { sky.width = w; sky.height = hh; }
     Object.assign(sky.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     gl.viewport(0, 0, w, hh);
-    let th = THEME_ID[name] ?? 0, cx = 0; try { cx = cam.x * 0.00004; } catch (e) {}
-    gl.uniform1f(U.t, now / 1000); gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th);
+    let th = THEME_ID[name] ?? 0, cx = 0; try { cx = (window.SKYFX_CAMX ? SKYFX_CAMX() : cam.x) * 0.00004; } catch (e) {}
+    gl.uniform1f(U.t, now / 1000); gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th); gl.uniform3f(U.glow, glow[0], glow[1], glow[2]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   requestAnimationFrame(frame);

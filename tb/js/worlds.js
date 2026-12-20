@@ -30,6 +30,7 @@ function drawBirdV(x, y, f, s = 1) { ctx.beginPath(); ctx.moveTo(x - 7 * s, y - 
 // =================== more pop for the original worlds ===================
 // ---- tropical morning: sun rays, warm haze, close jungle with flowers ----
 addLayer(THEMES.tropic, 'sky', t => {
+  if (window.SKYFX && SKYFX.on) return;
   const sx = W * 0.78, sy = H * 0.16;
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (let k = 0; k < 9; k++) {
@@ -156,6 +157,8 @@ THEMES.moon = {
   },
   body: ['#6c6c72', '#232327'], grass: '#8a8a90', rail: '#90a4ae',
   sky(t) {
+    const fx = window.SKYFX && SKYFX.on; if (fx) ctx.clearRect(0, 0, W, H);
+    if (!fx) {
     const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#02030a'); g.addColorStop(0.7, '#070a1a'); g.addColorStop(1, '#10142a');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     // the milky way: a faint diagonal band of dust and stars
@@ -167,6 +170,7 @@ THEMES.moon = {
       ctx.globalAlpha = 0.55 + 0.45 * Math.sin(t * 0.01 + s.tw); ctx.fillStyle = s.c < 0.12 ? '#ffd8a8' : (s.c < 0.24 ? '#a8c8ff' : '#ffffff'); ctx.fillRect(x, y, s.s, s.s);
     }
     ctx.globalAlpha = 1;
+    }
     // Earth hanging in the sky: oceans, continents, drifting cloud, and the night side
     const ex = W * 0.74, ey = H * 0.2, er = Math.min(W, H) * 0.085;
     const glow = ctx.createRadialGradient(ex, ey, er * 0.9, ex, ey, er * 1.6); glow.addColorStop(0, 'rgba(110,180,255,0.35)'); glow.addColorStop(1, 'rgba(110,180,255,0)');
@@ -183,8 +187,10 @@ THEMES.moon = {
     ctx.fillStyle = sh; ctx.fillRect(ex - er, ey - er, er * 2, er * 2);
     ctx.restore();
     // the sun: a hard white glare
+    if (!fx) {
     const sg = ctx.createRadialGradient(W * 0.12, H * 0.1, 2, W * 0.12, H * 0.1, W * 0.18); sg.addColorStop(0, 'rgba(255,255,255,1)'); sg.addColorStop(0.05, 'rgba(255,255,240,0.8)'); sg.addColorStop(0.2, 'rgba(200,210,255,0.12)'); sg.addColorStop(1, 'rgba(200,210,255,0)');
     ctx.fillStyle = sg; ctx.fillRect(0, 0, W * 0.5, H * 0.5);
+    }
     // a satellite drifting past
     const sx = wrapX(t * 0.25, W + 200) - 100, sy = H * 0.07 + (t * 0.03 % 40);
     ctx.fillStyle = Math.floor(t / 20) % 4 ? '#ffffff' : '#ff5252'; ctx.fillRect(sx, sy, 2, 2);
@@ -263,6 +269,7 @@ THEMES.snow = {
   },
   body: ['#cfdeea', '#53687c'], grass: '#cfe3f1', rail: '#6d4c41',
   sky(t) {
+    if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // (shader sky lab) the sky is drawn behind the game
     const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1f6fd1'); g.addColorStop(0.5, '#7fb8ec'); g.addColorStop(1, '#e6f3fc');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     const sx = W * 0.58, sy = H * 0.12, r = Math.min(W, H) * 0.045;

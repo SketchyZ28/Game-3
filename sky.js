@@ -1,0 +1,128 @@
+// =========================================================
+// SKY.JS - shader skies for the Throttle Bots lab copy (Game-3).
+// Draws each world's sky on the graphics card BEHIND the game: the game leaves its
+// sky area see-through (window.SKYFX.on), and everything else (hills, track, riders,
+// UI, Earth, birds) is still drawn normally on top. Lower resolution: clouds are soft.
+//   K = sky shader on/off (or the SKY button)
+// =========================================================
+(function () {
+  const KEY = 'skylab_on';
+  window.SKYFX = { on: localStorage.getItem(KEY) !== '0' };
+  const sky = document.createElement('canvas');
+  sky.style.cssText = 'position:fixed;left:0;top:0;z-index:0;pointer-events:none';
+  const gl = sky.getContext('webgl', { antialias: false, alpha: false });
+  if (!gl) { SKYFX.on = false; return; }
+  const VS = 'attribute vec2 p; varying vec2 v; void main(){ v = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }';
+  const FS = `
+precision highp float;
+varying vec2 v; uniform float t, asp, camx, camy; uniform int th;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * n(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
+// a cloud deck: density at p, plus how lit it is from the sun direction
+vec3 clouds(vec2 p, vec2 sunDir, float cover, float sharp) {
+  float d = fbm(p), d2 = fbm(p + sunDir * 0.08);
+  float c = smoothstep(cover, cover + sharp, d);
+  float lit = clamp(0.5 + (d - d2) * 7.0, 0.0, 1.0);
+  return vec3(c, lit, d);   // coverage, how sun-lit, thickness
+}
+vec3 sunGlow(vec2 uv, vec2 sp, vec3 col, float size, float glow) {
+  float d = length((uv - sp) * vec2(asp, 1.0));
+  return col * ((1.0 - smoothstep(size * 0.8, size, d)) + glow * exp(-d * 6.0) + glow * 0.5 * exp(-d * 1.6));
+}
+float rays(vec2 uv, vec2 sp, float gaps) {
+  vec2 d = (uv - sp) * vec2(asp, 1.0); float a = atan(d.y, d.x), r = length(d);
+  float shafts = smoothstep(0.35, 0.9, n(vec2(a * 7.0, t * 0.05))) * (0.6 + 0.4 * n(vec2(a * 19.0, -t * 0.04)));
+  return shafts * gaps * exp(-r * 2.6) * smoothstep(0.03, 0.12, r);   // soft shafts, fading out (no starburst at the centre)
+}
+void main() {
+  vec2 uv = v;                                // 0..1, y up
+  vec2 p = vec2(uv.x * asp, uv.y);            // aspect-correct
+  float drift = t * 0.012 + camx;
+  vec3 col;
+  if (th == 4) {   // MOON: black sky, a deep twinkling star field, the Milky Way glittering across
+    col = mix(vec3(0.06, 0.08, 0.16), vec3(0.008, 0.01, 0.035), smoothstep(0.0, 0.8, uv.y));
+    vec2 q = (p + vec2(camx * 0.3, 0.0)) * 1.0;
+    float band = exp(-pow((q.y - 0.55 + (q.x - 0.9) * 0.35) * 4.0, 2.0));
+    col += vec3(0.42, 0.38, 0.62) * band * fbm(q * 5.0) * 0.55 + vec3(0.25, 0.2, 0.35) * band * fbm(q * 14.0) * 0.4;
+    for (int L = 0; L < 3; L++) {
+      float sc = 60.0 + float(L) * 70.0; vec2 g = floor(q * sc), f = fract(q * sc) - 0.5;
+      float hs = h(g + float(L) * 17.0), on = step(0.965 - band * 0.05, hs);
+      float tw = 0.6 + 0.4 * sin(t * (1.5 + hs * 4.0) + hs * 40.0);
+      col += vec3(1.0, 0.95 + hs * 0.05, 0.85 + hs * 0.2) * on * (1.0 - smoothstep(0.0, 0.18, length(f))) * tw * (1.0 - float(L) * 0.25);
+    }
+    col += sunGlow(uv, vec2(0.12, 0.9), vec3(1.0), 0.02, 0.35);
+  } else if (th == 2) {   // SUNSET COAST: layered purple -> orange -> pink, glowing cloud bellies, first stars
+    vec2 sp = vec2(0.5, 0.42);
+    col = mix(vec3(1.0, 0.55, 0.25), vec3(0.95, 0.35, 0.45), smoothstep(0.35, 0.6, uv.y));
+    col = mix(col, vec3(0.22, 0.1, 0.38), smoothstep(0.55, 1.0, uv.y));
+    col += sunGlow(uv, sp, vec3(1.0, 0.75, 0.4), 0.07, 0.6);
+    vec3 cl = clouds(vec2(p.x * 1.3 + drift, p.y * 4.0), normalize(sp - uv), 0.52, 0.18);
+    vec3 ccol = mix(vec3(0.35, 0.15, 0.35), vec3(1.0, 0.55, 0.45), cl.y) * mix(1.0, 0.7, uv.y);
+    col = mix(col, ccol, cl.x * smoothstep(0.3, 0.55, uv.y) * 0.9);
+    vec2 g = floor(p * 90.0); float hs = h(g); col += vec3(1.0) * step(0.985, hs) * smoothstep(0.7, 1.0, uv.y) * (0.5 + 0.5 * sin(t * 2.0 + hs * 30.0)) * 0.8;
+  } else if (th == 3) {   // BALTIMORE: heavy overcast rolling over, one bright break with light pouring through
+    vec2 sp = vec2(0.3, 0.88);
+    col = mix(vec3(0.78, 0.8, 0.82), vec3(0.6, 0.63, 0.68), smoothstep(0.3, 1.0, uv.y));
+    vec3 cl = clouds(vec2(p.x * 1.1 + drift * 1.6, p.y * 2.6 + t * 0.004), vec2(-0.3, 0.8), 0.33, 0.3);
+    float gap = 1.0 - smoothstep(0.0, 0.35, length((uv - sp) * vec2(asp * 0.6, 1.4)));
+    vec3 ccol = mix(vec3(0.38, 0.41, 0.47), vec3(0.88, 0.89, 0.9), cl.y) * mix(1.0, 0.72, smoothstep(0.5, 0.85, cl.z));   // thicker = darker
+    col = mix(col, ccol, cl.x * (1.0 - gap * 0.85));
+    col += vec3(1.0, 0.97, 0.88) * gap * 0.3 + vec3(1.0, 0.95, 0.85) * rays(uv, sp, 1.0 - cl.x * 0.6) * 0.16 * smoothstep(0.2, 0.9, uv.y);
+  } else if (th == 5) {   // SNOW: crisp deep blue, thin wispy clouds, the sun with a halo ring
+    vec2 sp = vec2(0.58, 0.88);
+    col = mix(vec3(0.9, 0.95, 1.0), vec3(0.13, 0.43, 0.82), smoothstep(0.1, 1.0, uv.y));
+    float d = length((uv - sp) * vec2(asp, 1.0));
+    col += vec3(1.0) * ((1.0 - smoothstep(0.028, 0.035, d)) + 0.5 * exp(-d * 9.0)) + vec3(0.9, 0.95, 1.0) * (1.0 - smoothstep(0.0, 0.012, abs(d - 0.2))) * 0.35;
+    vec3 cl = clouds(vec2(p.x * 0.8 + drift, p.y * 6.0), normalize(sp - uv), 0.56, 0.25);
+    col = mix(col, vec3(1.0), cl.x * 0.7 * smoothstep(0.35, 0.7, uv.y));
+  } else {   // BALI / KELINGKING: big puffy clouds lit from the sun side, glow, light shafts through the gaps
+    vec2 sp = th == 1 ? vec2(0.8, 0.85) : vec2(0.78, 0.84);
+    col = mix(vec3(0.75, 0.9, 0.98), vec3(0.18, 0.5, 0.88), smoothstep(0.15, 1.0, uv.y));
+    if (th == 1) col = mix(col, vec3(0.6, 0.92, 0.95), 0.25 * (1.0 - uv.y));
+    col += sunGlow(uv, sp, vec3(1.0, 0.96, 0.85), 0.045, 0.55);
+    vec2 sd = normalize(sp - uv);
+    vec3 cl = clouds(vec2(p.x * 1.2 + drift, p.y * 2.8), sd, 0.5, 0.16);
+    vec3 cl2 = clouds(vec2(p.x * 2.2 + drift * 1.8 + 7.0, p.y * 5.0), sd, 0.56, 0.12);
+    float band = smoothstep(0.35, 0.6, uv.y) * (1.0 - smoothstep(0.82, 1.05, uv.y));
+    vec3 shade = vec3(0.68, 0.76, 0.88), lit = vec3(1.0, 0.99, 0.96);
+    col = mix(col, mix(shade, lit, cl2.y), cl2.x * band * 0.75);
+    col = mix(col, mix(shade, lit, cl.y), cl.x * band);
+    col += vec3(1.0, 0.95, 0.82) * rays(uv, sp, 1.0 - cl.x) * 0.12;
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+  const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th']) U[k] = gl.getUniformLocation(prog, k);
+  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5 };
+
+  // button
+  const b = document.createElement('button');
+  b.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:9999;font:bold 12px monospace;background:#120a24cc;color:#80deea;border:2px solid #80deea;border-radius:8px;padding:4px 10px';
+  document.body.appendChild(b);
+  let fps = 0;
+  const label = () => b.textContent = 'SKY SHADER ' + (SKYFX.on ? 'ON' : 'OFF') + ' · ' + fps + ' fps';
+  const toggle = () => { SKYFX.on = !SKYFX.on; localStorage.setItem(KEY, SKYFX.on ? '1' : '0'); label(); };
+  b.onclick = e => { e.stopPropagation(); toggle(); }; addEventListener('keydown', e => { if (e.code === 'KeyK') toggle(); });
+  label();
+
+  let game = null, frames = 0, fpsT = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    frames++; if (now - fpsT > 500) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; label(); }
+    if (!game) { game = document.getElementById('c') || document.querySelector('canvas'); if (game) { game.style.zIndex = '1'; game.before(sky); } }
+    if (!game) return;
+    sky.style.display = SKYFX.on ? 'block' : 'none'; if (!SKYFX.on) return;
+    const r = game.getBoundingClientRect(), w = Math.max(2, Math.round(r.width * 0.5)), hh = Math.max(2, Math.round(r.height * 0.5));   // half resolution: soft clouds don't need sharp pixels
+    if (sky.width !== w || sky.height !== hh) { sky.width = w; sky.height = hh; }
+    Object.assign(sky.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    gl.viewport(0, 0, w, hh);
+    let th = 0, cx = 0; try { th = THEME_ID[trackDef.theme] ?? 0; cx = cam.x * 0.00004; } catch (e) {}
+    gl.uniform1f(U.t, now / 1000); gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  requestAnimationFrame(frame);
+})();

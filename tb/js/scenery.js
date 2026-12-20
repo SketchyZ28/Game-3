@@ -33,6 +33,7 @@ const THEMES = {
     },
     body: ['#7a4426', '#2e170b'], grass: '#3f7d22', rail: '#5d4037',
     sky(t) {
+      if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // (shader sky lab) the sky is drawn behind the game
       const g = ctx.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#3d8bd6'); g.addColorStop(0.55, '#8cc7f0'); g.addColorStop(0.85, '#d9f0fb'); g.addColorStop(1, '#fff6d8');
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -113,6 +114,7 @@ const THEMES = {
     },
     body: ['#a59a87', '#4d463c'], grass: '#3f8f22', rail: '#8d6e63',
     sky(t) {
+      if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // (shader sky lab) the sky is drawn behind the game
       const g = ctx.createLinearGradient(0, 0, 0, H * 0.5);
       g.addColorStop(0, '#2f8fe0'); g.addColorStop(1, '#bfe6fb');
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -197,6 +199,7 @@ const THEMES = {
     },
     body: ['#8f8b84', '#45423d'], grass: '#6d7c4a', rail: '#9e9a93',
     sky(t) {
+      if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // (shader sky lab) the sky is drawn behind the game
       const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#c9ced4'); g.addColorStop(0.6, '#e4e7ea'); g.addColorStop(1, '#eef0f1');
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = 'rgba(160,168,178,0.25)';   // soft overcast bands
@@ -223,6 +226,7 @@ const THEMES = {
     },
     body: ['#4a2a18', '#170c07'], grass: '#5d7a2a', rail: '#3e2723',
     sky(t) {
+      if (window.SKYFX && SKYFX.on) { ctx.clearRect(0, 0, W, H); return; }   // (shader sky lab) the sky is drawn behind the game
       const g = ctx.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#120624'); g.addColorStop(0.45, '#3a0f4a'); g.addColorStop(0.72, '#a8326a'); g.addColorStop(0.9, '#ff7a45'); g.addColorStop(1, '#ffb347');
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);

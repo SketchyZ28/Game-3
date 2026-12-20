@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Spare Parts Smash — Coastal Trail (Dirtbike Preview)</title>
+<meta name="claude:search" content="A playable side-scrolling dirtbike trials ride where a robot rides a dirtbike along a sunset coastal trail, over hills, a rope bridge and waterfall gaps, into an arcade graveyard. Players hold gas and lean to land jumps, collect flips and race the clock with checkpoints, faults and medals. A preview level in the style of Trials-like motorbike games.">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0614; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #card { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #card .box { pointer-events: auto; background: rgba(12,6,24,0.88); border: 2px solid #ff9100; border-radius: 10px; padding: 16px 22px; max-width: 560px; width: 86vw;
+    font: 13px/1.45 monospace; color: #d8dbe6; text-align: center; box-shadow: 0 0 30px rgba(255,145,0,0.25); }
+  #card h1 { margin: 0 0 2px; font: bold 24px monospace; color: #ffd740; letter-spacing: 2px; }
+  #card .sub { color: #ff9100; letter-spacing: 3px; font-size: 11px; margin-bottom: 10px; }
+  #card table { margin: 6px auto 10px; border-collapse: collapse; text-align: left; }
+  #card td { padding: 1px 10px; }
+  #card td:first-child { color: #80deea; }
+  #card button { font: bold 14px monospace; background: #ff9100; color: #120a00; border: 0; border-radius: 6px; padding: 9px 18px; margin: 4px; letter-spacing: 1px; }
+  #card button.alt { background: #2a2140; color: #d8dbe6; border: 1px solid #5a4a7a; }
+  #card .note { color: #8a8fa8; font-size: 11px; margin-top: 8px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="card"><div class="box" id="cardBox"></div></div>
+<script>
+/*SIM-START*/
+// ================= TRACK =================
+function buildTrack() {
+  const pts = [[-600, 0], [0, 0]], surf = ['road'];
+  const M = { checkpoints: [], gaps: [], wind: [], bridges: [], finish: 0, drop: null, start: 120 };
+  let x = 0, y = 0;
+  const push = (nx, ny, t) => { pts.push([nx, ny]); surf.push(t); };
+  const flat = (len, t) => { const n = Math.max(1, Math.round(len / 40)); for (let i = 1; i <= n; i++) push(x + len * i / n, y, t); x += len; };
+  const slope = (len, dy, t) => { const n = Math.max(2, Math.round(len / 20)), y0 = y; for (let i = 1; i <= n; i++) { const k = i / n; push(x + len * k, y0 + dy * (1 - Math.cos(Math.PI * k)) / 2, t); } x += len; y = y0 + dy; };
+  const ramp = (len, dy, t) => { const n = Math.max(2, Math.round(len / 20)), y0 = y; for (let i = 1; i <= n; i++) { const k = i / n; push(x + len * k, y0 + dy * k * k, t); } x += len; y = y0 + dy; };
+  const hills = (len, amp, waves, t) => { const n = Math.max(2, Math.round(len / 20)), y0 = y; for (let i = 1; i <= n; i++) { const k = i / n; push(x + len * k, y0 - amp * Math.sin(Math.PI * 2 * waves * k), t); } x += len; };
+  const bumps = (len) => { const n = Math.round(len / 34); for (let i = 1; i <= n; i++) push(x + len * i / n, y - (i % 2 ? 7 + (i * 37 % 6) : 0), 'rock'); x += len; };
+  const gap = (w, depth, landDy, windy) => {
+    const top = y, g = { x1: x, x2: x + w, top, land: y + landDy, water: top + depth, windy };
+    M.gaps.push(g);
+    if (windy) M.wind.push({ x1: x - 260, x2: x + w + 120, top });
+    push(x + 2, top + depth, 'cliff'); push(x + w - 2, top + depth, 'water'); push(x + w, y + landDy, 'cliff');
+    x += w; y += landDy;
+  };
+  const cp = () => M.checkpoints.push({ x: x - 40, y });
+
+  // highway off-ramp
+  flat(520, 'road'); slope(220, 40, 'road');
+  cp();
+  hills(760, 34, 2, 'dirt');
+  slope(420, -170, 'dirt'); flat(140, 'dirt');
+  // waterfall gap #1
+  ramp(170, -50, 'dirt'); gap(220, 300, 60, false); slope(340, 120, 'dirt'); flat(140, 'dirt');
+  cp();
+  bumps(420);
+  flat(60, 'dirt');
+  M.bridges.push({ x1: x, x2: x + 380 }); hills(380, -14, 0.5, 'bridge');
+  flat(100, 'dirt');
+  cp();
+  // the big climb
+  slope(460, -280, 'dirt'); flat(90, 'dirt');
+  cp();
+  slope(280, 150, 'dirt'); flat(110, 'dirt');
+  // windy waterfall gap #2
+  ramp(190, -64, 'dirt'); gap(235, 360, 120, true); slope(360, 150, 'dirt'); flat(160, 'dirt');
+  cp();
+  hills(520, 42, 1.5, 'dirt'); flat(80, 'dirt');
+  // last climb, then the cliff drop into the graveyard
+  slope(320, -130, 'dirt'); ramp(90, -30, 'dirt');
+  M.drop = { x, top: y };
+  push(x + 2, y + 200, 'cliff'); x += 2; y += 200;
+  slope(460, 150, 'grave'); flat(260, 'grave');
+  M.finish = x; flat(900, 'grave');
+  M.end = x;
+  return { pts, surf, M };
+}
+
+// ================= PHYSICS =================
+function createSim(track) {
+  const T = track, segs = [];
+  for (let i = 0; i < T.pts.length - 1; i++) {
+    const [x1, y1] = T.pts[i], [x2, y2] = T.pts[i + 1];
+    segs.push({ x1, y1, x2, y2, t: T.surf[i], minX: Math.min(x1, x2), maxX: Math.max(x1, x2) });
+  }
+  const BUCKET = 60, grid = new Map();
+  segs.forEach((s, i) => { for (let b = Math.floor((s.minX - 30) / BUCKET); b <= Math.floor((s.maxX + 30) / BUCKET); b++) { if (!grid.has(b)) grid.set(b, []); grid.get(b).push(i); } });
+  const near = x => grid.get(Math.floor(x / BUCKET)) || [];
+  function groundY(x) {
+    let best = Infinity;
+    for (const i of near(x)) { const s = segs[i]; if (s.x2 - s.x1 < 0.5) continue; if (x >= s.x1 && x <= s.x2) { const k = (x - s.x1) / (s.x2 - s.x1); best = Math.min(best, s.y1 + (s.y2 - s.y1) * k); } }
+    return best;
+  }
+  function closest(px, py) {
+    let bd = Infinity, bx = 0, by = 0, bs = null;
+    for (const i of near(px)) {
+      const s = segs[i], dx = s.x2 - s.x1, dy = s.y2 - s.y1, L = dx * dx + dy * dy;
+      let k = L ? ((px - s.x1) * dx + (py - s.y1) * dy) / L : 0; k = Math.max(0, Math.min(1, k));
+      const cx = s.x1 + dx * k, cy = s.y1 + dy * k, d = (px - cx) ** 2 + (py - cy) ** 2;
+      if (d < bd) { bd = d; bx = cx; by = cy; bs = s; }
+    }
+    return { d: Math.sqrt(bd), x: bx, y: by, s: bs };
+  }
+
+  // per-substep units (2 substeps per 60Hz frame)
+  const SUB = 2, G = 0.105, MAXV = 5.4, ACC = 0.27, WB = 70;
+  const FADE = 0.75, F0 = +(globalThis.__F0 ?? 0.05), FB = +(globalThis.__FB ?? 0.5), FA = +(globalThis.__FA ?? 0.42), FA2 = +(globalThis.__FA2 ?? 0.3), KP = +(globalThis.__KP ?? 0.01), KW = +(globalThis.__KW ?? 0.09);
+  const BS = 0.045, SHIFT = 18, GL = 0.006;   // how far the rider's weight slides fore/aft, and how much direct ground lean torque is left
+  const HEAD = { x: -2, y: -62 };   // the rider's weight: a little high, and it slides fore/aft with the lean (the head itself is checked separately)
+  const S = {
+    T, segs, groundY, closest,
+    p: [], kid: false, crashed: 0, crashWhy: '', airF: 0, flipAcc: 0, lastAng: 0, airMax: 0,
+    t: 0, started: false, finished: false, faults: 0, flips: 0, bestAir: 0, cpIdx: 0,
+    contact: [false, false], normals: [null, null], spin: [0, 0], spinV: [0, 0], wind: 0, inWind: false,
+    events: [], speed: 0, gas: 0, lean: 0, body: 0, drive: 0, accS: 0, onSurf: ['dirt', 'dirt']
+  };
+  function place(x) {
+    const yR = groundY(x - WB / 2), yF = groundY(x + WB / 2);
+    const a = Math.atan2(yF - yR, WB), c = Math.cos(a), s = Math.sin(a);
+    const mx = x, my = (yR + yF) / 2 - 19;
+    const loc = [[-WB / 2, 0, 18, 1], [WB / 2, 0, 18, 1], [HEAD.x, HEAD.y, 13, 1.4]];
+    S.p = loc.map(([lx, ly, r, m]) => { const wx = mx + lx * c - ly * s, wy = my + lx * s + ly * c; return { x: wx, y: wy, px: wx, py: wy, r, m }; });
+    S.sticks = [[0, 1], [0, 2], [1, 2]].map(([a, b]) => [a, b, Math.hypot(S.p[a].x - S.p[b].x, S.p[a].y - S.p[b].y)]);
+    S.lastAng = angle(); S.flipAcc = 0; S.airF = 0; S.crashed = 0; S.spinV = [0, 0];
+  }
+  function angle() { const [R, F] = S.p; return Math.atan2(F.y - R.y, F.x - R.x); }
+  function mid() { const [R, F] = S.p; return { x: (R.x + F.x) / 2, y: (R.y + F.y) / 2 }; }
+  function windAt(x, t) {
+    for (const w of T.M.wind) if (x > w.x1 && x < w.x2) {
+      const g = 0.5 + 0.5 * Math.sin(t * 0.021) * Math.sin(t * 0.0073 + 1);
+      return -(0.002 + 0.0055 * Math.max(0, g));   // headwind, per substep
+    }
+    return 0;
+  }
+  function respawn() {
+    const c = T.M.checkpoints[S.cpIdx - 1];
+    place(c ? c.x + 30 : T.M.start);
+    S.events.push({ k: 'respawn' });
+  }
+  function crash(why) {
+    if (S.crashed) return;
+    S.crashed = 1; S.crashWhy = why; S.faults++;
+    S.events.push({ k: 'crash', why });
+  }
+
+  function substep(inp) {
+    const [R, F, H] = S.p;
+    const md = mid();
+    S.wind = windAt(md.x, S.t); S.inWind = S.wind !== 0;
+    // integrate
+    for (const q of S.p) {
+      const vx = (q.x - q.px) * 0.9995, vy = (q.y - q.py) * 0.9995;
+      q.px = q.x; q.py = q.y;
+      q.x += vx + S.wind * (q === H ? 1.6 : 1); q.y += vy + G;
+    }
+    const alive = !S.crashed && !S.finished;
+    const gas = alive ? inp.gas : 0, brake = alive ? inp.brake : 0, lean = alive ? inp.lean : 0;
+    const air = !S.contact[0] && !S.contact[1];
+    // angular control: lean steers how fast the bike rotates
+    {
+      const cx = (R.x * R.m + F.x * F.m + H.x * H.m) / (R.m + F.m + H.m), cy = (R.y * R.m + F.y * F.m + H.y * H.m) / (R.m + F.m + H.m);
+      const ax = F.x - R.x, ay = F.y - R.y, L = Math.hypot(ax, ay);
+      const w = (ax * ((F.y - F.py) - (R.y - R.py)) - ay * ((F.x - F.px) - (R.x - R.px))) / (L * L);
+      let target = null, gain = 0;
+      // body english: on the ground the robot shifts its own weight against a wheelie or a nose-dive, like a real rider
+      let body = lean;
+      if (!air && alive && !S.kid) {
+        const sl = Math.atan2(groundY(md.x + 30) - groundY(md.x - 30), 60);
+        if (isFinite(sl)) {
+          let err = sl - angle(); while (err > Math.PI) err -= 2 * Math.PI; while (err < -Math.PI) err += 2 * Math.PI;
+          const e = Math.abs(err) < 0.2 ? 0 : err - Math.sign(err) * 0.2;
+          body = lean + Math.max(-0.3, Math.min(0.3, e * 1.2)) * (1 - Math.abs(lean));   // a subtle helper: holding the front down is your job
+        }
+      }
+      S.body += (body - S.body) * BS;
+      if (Math.abs(body) > 0.05) { target = body * (air ? 0.038 : GL); gain = air ? 0.045 : 0.026; }
+      else if (S.kid && alive) {
+        // kid mode: gently line the bike up with the ground below
+        const gx = md.x, sl = Math.atan2(groundY(gx + 30) - groundY(gx - 30), 60);
+        const want = isFinite(sl) ? sl * (air ? 0.7 : 1) : 0;
+        let err = want - angle(); while (err > Math.PI) err -= 2 * Math.PI; while (err < -Math.PI) err += 2 * Math.PI;
+        target = Math.max(-0.03, Math.min(0.03, err * 0.06)); gain = air ? 0.06 : 0.02;
+      }
+      let dw = target !== null ? (target - w) * gain : 0;
+      // throttle torque lifts the front end (gravity pulls it back down); a fresh stab of gas pops it; leaning back adds to it
+      if (alive && gas && S.contact[0]) {
+        const sl = Math.atan2(groundY(md.x + 30) - groundY(md.x - 30), 60), up = isFinite(sl) ? sl - angle() : 0;
+        const fade = Math.max(0, Math.min(1, 1 - up / FADE));   // past the balance point the throttle stops lifting it further
+        // how high the front wants to ride: gas, how hard you're accelerating, and where your weight is
+        const wb = -S.body;   // +1 = weight all the way back, -1 = all the way forward
+        const want = Math.max(0, Math.min(1.3, gas * (F0 + FB * wb + S.accS * (FA + FA2 * wb))));
+        if (want > 0.02 || up > 0.02) dw += (-(want - up) * KP - w * KW) * (up > want ? 0.5 : 1);   // (positive w = nose going down)
+      }
+      // a heavy bike: rotation settles on its own unless you're steering it
+      dw -= w * (air ? (Math.abs(lean) < 0.05 ? 0.006 : 0) : (Math.abs(lean) < 0.05 ? 0.03 : 0.02));
+      if (S.kid && alive && !air) { const a = angle(), gs = Math.atan2(groundY(md.x + 30) - groundY(md.x - 30), 60); if (Math.abs(a - gs) > 0.9) dw = ((gs - a) * 0.05 - w) * 0.2; }
+      S.accS += (Math.min(1, S.drive / ACC) - S.accS) * 0.05; S.drive = 0;
+      if (dw) {
+        for (const q of S.p) { const rx = q.x - cx, ry = q.y - cy; q.px -= -ry * dw; q.py -= rx * dw; }
+      }
+    }
+    // rigid-ish frame
+    {
+      const hx = HEAD.x + S.body * SHIFT, hy = HEAD.y + Math.abs(S.body) * 5;   // lean forward/back slides the weight over the bike (and crouches a bit)
+      S.sticks[1][2] = Math.hypot(hx + WB / 2, hy); S.sticks[2][2] = Math.hypot(hx - WB / 2, hy);
+    }
+    for (let it = 0; it < 6; it++) for (const [a, b, len] of S.sticks) {
+      const A = S.p[a], B = S.p[b], dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1e-6;
+      const diff = (d - len) / d * (b === 2 ? 0.55 : 1), wa = B.m / (A.m + B.m), wb = A.m / (A.m + B.m);
+      A.x += dx * diff * wa; A.y += dy * diff * wa; B.x -= dx * diff * wb; B.y -= dy * diff * wb;
+    }
+    // wheels vs ground
+    for (let i = 0; i < 2; i++) {
+      const q = S.p[i], c = closest(q.x, q.y);
+      S.contact[i] = false;
+      if (c.s && c.d < q.r + 1.5) {
+        let nx = (q.x - c.x) / (c.d || 1), ny = (q.y - c.y) / (c.d || 1);
+        if (c.d < 1e-3) { nx = 0; ny = -1; }
+        if (c.d < q.r) { q.x = c.x + nx * q.r; q.y = c.y + ny * q.r; }
+        S.contact[i] = true; S.normals[i] = [nx, ny]; S.onSurf[i] = c.s.t;
+        let vx = q.x - q.px, vy = q.y - q.py;
+        const vn = vx * nx + vy * ny, tx = -ny, ty = nx;
+        let vt = vx * tx + vy * ty;
+        const vnOut = vn < 0 ? -vn * 0.12 : vn;
+        if (i === 0 && gas) { if (vt < MAXV) { const v0 = vt; vt = Math.min(MAXV, vt + ACC * gas * (c.s.t === 'rock' ? 0.8 : 1)); S.drive += vt - v0; } }
+        if (brake) vt *= 1 - 0.07 * brake;
+        else if (!(i === 0 && gas)) vt *= c.s.t === 'road' ? 0.9992 : 0.998;
+        vx = nx * vnOut + tx * vt; vy = ny * vnOut + ty * vt;
+        q.px = q.x - vx; q.py = q.y - vy;
+        S.spinV[i] = vt / q.r;
+      } else if (i === 0) {
+        S.spinV[0] = gas ? Math.min(0.35, S.spinV[0] + 0.02) : S.spinV[0] * 0.99;
+      } else S.spinV[1] *= 0.995;
+      S.spin[i] += S.spinV[i];
+    }
+    // head / body hitting the ground = crash
+    {
+      const c = closest(H.x, H.y);
+      if (c.s && c.d < H.r) {
+        if (S.kid || !alive) { const nx = (H.x - c.x) / (c.d || 1), ny = (H.y - c.y) / (c.d || 1); H.x = c.x + nx * H.r; H.y = c.y + ny * H.r; H.px = H.x; H.py = H.y; }
+        else crash('head');
+      }
+    }
+  }
+
+  function step(inp) {
+    S.events.length = 0;
+    S.gas = inp.gas; S.lean = inp.lean;
+    if (!S.started && (inp.gas || Math.abs(inp.lean) > 0.3)) S.started = true;
+    if (S.started && !S.finished) S.t++;
+    if (inp.reset && !S.crashed && !S.finished) { S.faults++; respawn(); return S; }
+    for (let k = 0; k < SUB; k++) substep(inp);
+    const [R, F, H] = S.p, md = mid();
+    // the rider's actual head (above the weight point, moving with the body lean) hitting the ground = crash
+    if (!S.kid && !S.crashed && !S.finished) {
+      const a = angle(), c = Math.cos(a), s = Math.sin(a), lx = 2 + S.body * 14, ly = -73;
+      const hx = md.x + lx * c - ly * s, hy = md.y + lx * s + ly * c, ch = closest(hx, hy);
+      if (ch.s && ch.d < 10) crash('head');
+    }
+    S.speed = Math.hypot(md.x - (R.px + F.px) / 2, md.y - (R.py + F.py) / 2) * SUB;
+    // water
+    for (const g of T.M.gaps) if (md.x > g.x1 - 20 && md.x < g.x2 + 20 && Math.min(R.y, F.y) > g.water - 70) { crash('water'); break; }
+    // air time + flips
+    const a = angle(); let da = a - S.lastAng; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; S.lastAng = a;
+    const air = !S.contact[0] && !S.contact[1];
+    if (air && !S.crashed) { S.airF++; S.flipAcc += da; }
+    else {
+      if (S.airF > 0 && !S.crashed) {
+        const n = Math.floor((Math.abs(S.flipAcc) + 0.9) / (Math.PI * 2));
+        if (n > 0) { S.flips += n; S.events.push({ k: 'flip', n, back: S.flipAcc < 0 }); }
+        if (S.airF > 36) { S.bestAir = Math.max(S.bestAir, S.airF); S.events.push({ k: 'air', f: S.airF }); }
+      }
+      S.airF = 0; S.flipAcc = 0;
+    }
+    // checkpoints / finish
+    const cps = T.M.checkpoints;
+    while (S.cpIdx < cps.length && md.x > cps[S.cpIdx].x && !S.crashed) { S.cpIdx++; S.events.push({ k: 'cp', n: S.cpIdx }); }
+    if (!S.finished && !S.crashed && md.x > T.M.finish) { S.finished = true; S.events.push({ k: 'finish' }); }
+    if (S.crashed) { S.crashed++; if (S.crashed > 80) respawn(); }
+    return S;
+  }
+  S.place = place; S.step = step; S.angle = angle; S.mid = mid; S.respawn = respawn;
+  S.restart = () => { S.t = 0; S.started = false; S.finished = false; S.faults = 0; S.flips = 0; S.bestAir = 0; S.cpIdx = 0; place(T.M.start); };
+  place(T.M.start);
+  return S;
+}
+/*SIM-END*/
+
+// ================= GAME / RENDER =================
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, SC = 1;
+function resize() { DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; SC = Math.max(0.55, Math.min(1.6, H / 560)); }
+addEventListener('resize', resize); resize();
+
+const track = buildTrack(), sim = createSim(track), M = track.M;
+const GOLD = 1020, SILVER = 1440;   // frames (60/s)
+let best = null; try { best = JSON.parse(localStorage.getItem('sps_trail_best') || 'null'); } catch (e) {}
+let state = 'title';
+const cam = { x: 0, y: -200 };
+let popups = [], parts = [], debris = [];
+
+// ---------- input ----------
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault(); onAnyInput(); });
+addEventListener('keyup', e => { keys[e.code] = false; });
+const touch = { gas: 0, brake: 0, back: 0, fwd: 0 };
+const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+function touchButtons() {
+  const s = Math.min(90, Math.max(62, H * 0.17)), pad = 14, y = H - s - pad;
+  return [
+    { id: 'back', x: pad, y, w: s, h: s, label: '↺', sub: 'LEAN BACK' },
+    { id: 'fwd', x: pad * 2 + s, y, w: s, h: s, label: '↻', sub: 'LEAN FWD' },
+    { id: 'brake', x: W - pad * 2 - s * 2.1, y, w: s, h: s, label: '■', sub: 'BRAKE' },
+    { id: 'gas', x: W - pad - s * 1.1, y: y - 6, w: s * 1.1, h: s + 6, label: '▶', sub: 'GAS' },
+    { id: 'cp', x: W / 2 - 40, y: H - 44, w: 80, h: 32, label: '⟲ CP', sub: '' }
+  ];
+}
+function readTouches(list) {
+  touch.gas = touch.brake = touch.back = touch.fwd = 0;
+  const bs = touchButtons();
+  for (const t of list) for (const b of bs) if (t.clientX > b.x - 10 && t.clientX < b.x + b.w + 10 && t.clientY > b.y - 10 && t.clientY < b.y + b.h + 10) {
+    if (b.id === 'cp') { if (!touch.cpHeld) { touch.cpTap = 1; } touch.cpHeld = 1; } else touch[b.id] = 1;
+  }
+  if (![...list].some(t => { const b = bs[4]; return t.clientX > b.x - 10 && t.clientX < b.x + b.w + 10 && t.clientY > b.y - 10; })) touch.cpHeld = 0;
+}
+cv.addEventListener('touchstart', e => { e.preventDefault(); readTouches(e.touches); onAnyInput(); }, { passive: false });
+cv.addEventListener('touchmove', e => { e.preventDefault(); readTouches(e.touches); }, { passive: false });
+cv.addEventListener('touchend', e => { e.preventDefault(); readTouches(e.touches); }, { passive: false });
+let padPrev = {}, padRest = {}, padName = '';
+addEventListener('gamepaddisconnected', e => { delete padRest[e.gamepad.index]; });
+function readInput() {
+  let gas = (keys.ArrowUp || keys.KeyW) ? 1 : 0, brake = (keys.ArrowDown || keys.KeyS) ? 1 : 0;
+  let lean = ((keys.ArrowRight || keys.KeyD) ? 1 : 0) - ((keys.ArrowLeft || keys.KeyA) ? 1 : 0);
+  let reset = keys.KeyR && !padPrev.kR; padPrev.kR = keys.KeyR;
+  let restart = keys.Enter && !padPrev.kE; padPrev.kE = keys.Enter;
+  let kidT = keys.KeyK && !padPrev.kK; padPrev.kK = keys.KeyK;
+  gas = Math.max(gas, touch.gas); brake = Math.max(brake, touch.brake); lean += touch.fwd - touch.back;
+  if (touch.cpTap) { reset = true; touch.cpTap = 0; }
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    const b = i => gp.buttons[i] ? (gp.buttons[i].value || (gp.buttons[i].pressed ? 1 : 0)) : 0;
+    gas = Math.max(gas, b(7), b(0));       // ZR / RT, or A
+    brake = Math.max(brake, b(6), b(1));   // ZL / LT, or B
+    // left stick: right or UP = lean forward, left or DOWN = lean back (whichever way feels natural)
+    const rest = padRest[gp.index] || (padRest[gp.index] = { x: Math.abs(gp.axes[0] || 0) < 0.3 ? gp.axes[0] || 0 : 0, y: Math.abs(gp.axes[1] || 0) < 0.3 ? gp.axes[1] || 0 : 0 });
+    const sx = (gp.axes[0] || 0) - rest.x, sy = (gp.axes[1] || 0) - rest.y;
+    const st = Math.abs(sx) >= Math.abs(sy) ? sx : -sy, mag = Math.abs(st);
+    if (mag > 0.2) lean += Math.sign(st) * Math.min(1, (mag - 0.2) / 0.7);
+    lean += b(15) - b(14) + b(12) - b(13);
+    padName = gp.id;
+    const id = gp.index;
+    const r = b(2) || b(3) || b(4) || b(5); if (r && !padPrev['r' + id]) reset = true; padPrev['r' + id] = r;
+    const p = b(9); if (p && !padPrev['p' + id]) restart = true; padPrev['p' + id] = p;
+    const m = b(8); if (m && !padPrev['m' + id]) kidT = true; padPrev['m' + id] = m;
+    if (gas > 0.2 || Math.abs(lean) > 0.4) onAnyInput();
+  }
+  return { gas: Math.min(1, gas), brake: Math.min(1, brake), lean: Math.max(-1, Math.min(1, lean)), reset, restart, kidT };
+}
+
+// ---------- engine sound ----------
+let AC = null, eng = null, muted = false;
+function initAudio() {
+  if (AC) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    const o1 = AC.createOscillator(), o2 = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+    o1.type = 'sawtooth'; o2.type = 'square'; o2.detune.value = -1200;
+    f.type = 'lowpass'; f.frequency.value = 700; g.gain.value = 0;
+    o1.connect(f); o2.connect(f); f.connect(g); g.connect(AC.destination); o1.start(); o2.start();
+    eng = { o1, o2, f, g };
+  } catch (e) {}
+}
+function blip(freq, dur, type = 'square', vol = 0.06) {
+  if (!AC || muted) return;
+  const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, AC.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + dur);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + dur);
+}
+function noise(dur, vol = 0.12, freq = 900) {
+  if (!AC || muted) return;
+  const len = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(); f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = vol;
+  s.buffer = buf; s.connect(f); f.connect(g); g.connect(AC.destination); s.start();
+}
+
+// ---------- title / results card ----------
+const card = document.getElementById('card'), cardBox = document.getElementById('cardBox');
+function showTitle() {
+  state = 'title';
+  card.classList.remove('hidden');
+  cardBox.innerHTML = `<h1>COASTAL TRAIL</h1><div class="sub">NEON HIGHWAY ➜ ARCADE GRAVEYARD · DIRTBIKE PREVIEW</div>
+    <table>
+      <tr><td>GAS</td><td>ZR / RT · ↑ · W</td></tr>
+      <tr><td>BRAKE</td><td>ZL / LT · ↓ · S</td></tr>
+      <tr><td>LEAN</td><td>Left stick ← → or ↑ ↓ · A D</td></tr>
+      <tr><td>CHECKPOINT</td><td>X / Y · R</td></tr>
+      <tr><td>KID MODE</td><td>− / Select · K</td></tr>
+    </table>
+    Your weight matters: lean forward to keep the front down under gas,<br>lean back to float it. Land on both wheels!<br>Watch the wind on the second waterfall!
+    <div id="padStat" style="font-size:11px;color:#8a8fa8;margin-top:6px">🎮 Controller: press any button to connect it</div>
+    <div style="margin-top:12px"><button id="go">RIDE!</button><button class="alt" id="kid">KID MODE: ${sim.kid ? 'ON' : 'OFF'}</button></div>
+    <div class="note">${best ? `BEST: ${fmt(best.t)} · ${best.f} FAULTS` : 'Kid mode keeps the bike from flipping over.'}</div>`;
+  document.getElementById('go').onclick = () => begin();
+  document.getElementById('kid').onclick = e => { sim.kid = !sim.kid; e.target.textContent = 'KID MODE: ' + (sim.kid ? 'ON' : 'OFF'); };
+}
+function begin() { initAudio(); if (AC && AC.state === 'suspended') AC.resume(); card.classList.add('hidden'); sim.restart(); popups = []; debris = []; state = 'ride'; addPop('COASTAL TRAIL', '#ffd740', 90, 1.3); }
+function onAnyInput() { initAudio(); if (AC && AC.state === 'suspended') AC.resume(); }
+function fmt(f) { const s = f / 60; return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`; }
+function medal(t, f) { return f === 0 && t <= GOLD ? ['GOLD', '#ffd740'] : (t <= SILVER && f <= 3 ? ['SILVER', '#cfd8dc'] : ['BRONZE', '#d4884a']); }
+function showResults() {
+  state = 'done';
+  const t = sim.t, f = sim.faults, [mName, mCol] = medal(t, f);
+  const isBest = !best || t + f * 300 < best.t + best.f * 300;
+  if (isBest) { best = { t, f }; try { localStorage.setItem('sps_trail_best', JSON.stringify(best)); } catch (e) {} }
+  card.classList.remove('hidden');
+  cardBox.innerHTML = `<h1 style="color:${mCol}">${mName} MEDAL</h1><div class="sub">WELCOME TO THE ARCADE GRAVEYARD</div>
+    <table>
+      <tr><td>TIME</td><td>${fmt(t)}</td></tr>
+      <tr><td>FAULTS</td><td>${f}</td></tr>
+      <tr><td>FLIPS</td><td>${sim.flips}</td></tr>
+      <tr><td>BIGGEST AIR</td><td>${(sim.bestAir / 60).toFixed(2)} s</td></tr>
+    </table>${isBest ? '<div style="color:#76ff03">★ NEW BEST RIDE ★</div>' : `<div class="note">BEST: ${fmt(best.t)} · ${best.f} FAULTS</div>`}
+    <div class="note">Gold: no faults, under ${fmt(GOLD)}</div>
+    <div style="margin-top:10px"><button id="go">RIDE AGAIN</button><button class="alt" id="menu">MENU</button></div>`;
+  document.getElementById('go').onclick = () => begin();
+  document.getElementById('menu').onclick = () => showTitle();
+}
+
+function addPop(text, col, life = 70, size = 1) { popups.push({ text, col, life, max: life, size }); }
+
+// ---------- particles ----------
+function puff(x, y, col, n, spread = 1.5, up = 1.2, life = 40, sz = 4) {
+  for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * spread * 2, vy: -Math.random() * up, life: life * (0.6 + Math.random() * 0.6), max: life, col, sz: sz * (0.6 + Math.random() * 0.8), g: 0.02 });
+}
+
+// ---------- drawing helpers ----------
+function capsule(x1, y1, x2, y2, w, fill, edge = '#15171c') {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = edge; ctx.lineWidth = w + 3; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.strokeStyle = fill; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  // highlight
+  const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1, ox = -dy / L * w * 0.22, oy = dx / L * w * 0.22;
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = Math.max(1, w * 0.22); ctx.beginPath(); ctx.moveTo(x1 - ox, y1 - oy); ctx.lineTo(x2 - ox, y2 - oy); ctx.stroke();
+}
+function servo(x, y, r, col = '#546e7a') {
+  ctx.fillStyle = '#15171c'; ctx.beginPath(); ctx.arc(x, y, r + 1.5, 0, 7); ctx.fill();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.fillStyle = '#cfd8dc'; ctx.beginPath(); ctx.arc(x, y, r * 0.35, 0, 7); ctx.fill();
+}
+function ik(ax, ay, bx, by, l1, l2, bend) {
+  const dx = bx - ax, dy = by - ay, d = Math.min(l1 + l2 - 0.01, Math.hypot(dx, dy)) || 0.01;
+  const a = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))));
+  const base = Math.atan2(dy, dx) + a * bend;
+  return [ax + Math.cos(base) * l1, ay + Math.sin(base) * l1];
+}
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+
+function drawWheel(x, y, r, spin) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(spin);
+  // knobby tire
+  ctx.fillStyle = '#121316';
+  ctx.beginPath(); for (let k = 0; k < 28; k++) { const a = k / 28 * Math.PI * 2, rr2 = r + (k % 2 ? 0 : 2.4); ctx.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); } ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#2b2e35'; ctx.beginPath(); ctx.arc(0, 0, r - 3, 0, 7); ctx.fill();
+  ctx.fillStyle = '#0d0e11'; ctx.beginPath(); ctx.arc(0, 0, r - 6, 0, 7); ctx.fill();
+  // spokes + rim
+  ctx.strokeStyle = '#90a4ae'; ctx.lineWidth = 1.2;
+  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3); ctx.lineTo(Math.cos(a + 0.3) * (r - 6), Math.sin(a + 0.3) * (r - 6)); ctx.stroke(); }
+  ctx.strokeStyle = '#b0bec5'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r - 6, 0, 7); ctx.stroke();
+  servo(0, 0, 4, '#ff9100');
+  ctx.restore();
+}
+
+// rider + bike, drawn in bike space (x forward, y down, origin between the axles)
+function drawBikeAndRider(t, crashed, lean, air, gas) {
+  const [R, F] = sim.p, a = sim.angle(), mx = (R.x + F.x) / 2, my = (R.y + F.y) / 2;
+  // wheels in world space (they spin on their own)
+  drawWheel(R.x, R.y, 18, sim.spin[0]); drawWheel(F.x, F.y, 18, sim.spin[1]);
+  ctx.save(); ctx.translate(mx, my); ctx.rotate(a);
+  const comp = Math.sin(t * 0.9) * (sim.speed > 1 && !air ? 0.6 : 0);
+  // swingarm + rear shock
+  capsule(-35, 0, -6, -13, 5, '#37474f');
+  capsule(-14, -9, -10, -28, 4, '#cfd8dc'); capsule(-13, -13, -11, -22, 6, '#ffb300', '#3e2723');
+  // engine block
+  rr(-14, -24, 22, 15, 3); ctx.fillStyle = '#263238'; ctx.fill(); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#455a64'; for (let k = 0; k < 4; k++) ctx.fillRect(-11 + k * 5, -22, 3, 11);
+  servo(-3, -12, 3.5, '#607d8b');
+  // exhaust
+  ctx.strokeStyle = '#15171c'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(4, -18); ctx.quadraticCurveTo(-10, -6, -30, -24); ctx.stroke();
+  ctx.strokeStyle = '#b0bec5'; ctx.lineWidth = 4; ctx.stroke();
+  // main frame
+  capsule(-8, -14, 20, -32 + comp, 4, '#455a64'); capsule(-26, -30, 20, -32 + comp, 4, '#455a64'); capsule(-8, -14, -26, -30, 3.5, '#455a64');
+  // front forks (telescopic)
+  capsule(20, -34 + comp, 29, -14, 5, '#cfd8dc'); capsule(28, -16 + comp * 0.3, 35, 0, 7, '#ffb300', '#3e2723');
+  // tank + fenders + seat (orange plastics)
+  ctx.fillStyle = '#ff6d00'; ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-6, -30); ctx.quadraticCurveTo(6, -42, 18, -34); ctx.lineTo(12, -24); ctx.lineTo(-6, -24); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-28, -33); ctx.lineTo(-52, -38); ctx.lineTo(-48, -32); ctx.lineTo(-24, -27); ctx.closePath(); ctx.fill(); ctx.stroke();   // rear fender
+  ctx.beginPath(); ctx.moveTo(28, -24); ctx.quadraticCurveTo(40, -28, 50, -20); ctx.lineTo(46, -17); ctx.quadraticCurveTo(38, -22, 30, -19); ctx.closePath(); ctx.fill(); ctx.stroke(); // front fender
+  ctx.fillStyle = '#1b1c20'; rr(-30, -37, 28, 6, 3); ctx.fill();   // seat
+  // number plate
+  ctx.fillStyle = '#eceff1'; rr(19, -46, 11, 11, 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#00acc1'; ctx.font = 'bold 8px monospace'; ctx.textAlign = 'center'; ctx.fillText('1', 24.5, -37.5);
+  // handlebar
+  capsule(17, -36 + comp, 15, -46, 3, '#90a4ae');
+  ctx.fillStyle = '#15171c'; ctx.fillRect(11, -49, 8, 4);
+
+  if (!crashed) {
+    const L = lean, crouch = air ? 3 : (sim.speed > 6 ? 2 : 0);
+    const hip = [-13 + L * 12, -38 + crouch + Math.abs(L) * 2], sh = [-2 + L * 21, -58 + Math.abs(L) * 7 + crouch], grip = [15, -47];
+    const peg = [-5, -13];
+    // far arm/leg (darker)
+    const k2 = ik(hip[0], hip[1], peg[0] + 2, peg[1], 16, 17, -1); capsule(hip[0], hip[1], k2[0], k2[1], 6, '#37474f'); capsule(k2[0], k2[1], peg[0] + 2, peg[1], 5, '#37474f');
+    const e2 = ik(sh[0], sh[1], grip[0] - 2, grip[1], 15, 15, 1); capsule(sh[0], sh[1], e2[0], e2[1], 5, '#37474f'); capsule(e2[0], e2[1], grip[0] - 2, grip[1], 4.5, '#37474f');
+    // torso: armored plate on a spine
+    const tx = sh[0] - hip[0], ty = sh[1] - hip[1], ta = Math.atan2(ty, tx), tl = Math.hypot(tx, ty);
+    ctx.save(); ctx.translate(hip[0], hip[1]); ctx.rotate(ta);
+    rr(-2, -8, tl + 4, 16, 4); ctx.fillStyle = '#78909c'; ctx.fill(); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#546e7a'; rr(4, -6, tl - 8, 6, 2); ctx.fill();
+    ctx.fillStyle = '#00e5ff'; ctx.fillRect(5, 3.5, tl - 10, 1.6);   // neon accent stripe
+    ctx.fillStyle = '#cfd8dc'; [[4, -4], [tl - 4, -4], [4, 5], [tl - 4, 5]].forEach(([bx, by]) => { ctx.beginPath(); ctx.arc(bx, by, 1.2, 0, 7); ctx.fill(); });
+    ctx.restore();
+    servo(hip[0], hip[1], 4.5);
+    // near leg
+    const k1 = ik(hip[0], hip[1], peg[0], peg[1], 16, 17, -1);
+    capsule(hip[0], hip[1], k1[0], k1[1], 7, '#90a4ae'); capsule(k1[0], k1[1], peg[0], peg[1], 6, '#90a4ae');
+    capsule(k1[0] - 1, k1[1] + 2, peg[0] - 1, peg[1] - 3, 2.5, '#ffb300', '#3e2723');   // hydraulic on the shin
+    servo(k1[0], k1[1], 3.6);
+    ctx.fillStyle = '#263238'; rr(peg[0] - 5, peg[1] - 2, 11, 5, 2); ctx.fill();   // boot
+    // head
+    const hd = [sh[0] + 4 + L * 4, sh[1] - 13];
+    capsule(sh[0], sh[1], hd[0] - 1, hd[1] + 6, 4, '#546e7a');
+    ctx.save(); ctx.translate(hd[0], hd[1]); ctx.rotate(L * 0.15 - (air ? 0.08 : 0));
+    rr(-10, -9, 21, 17, 4); ctx.fillStyle = '#b0bec5'; ctx.fill(); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#90a4ae'; ctx.fillRect(-10, 2, 21, 3);
+    // visor + expressive eye
+    rr(0, -5, 10, 8, 2); ctx.fillStyle = '#0b1a22'; ctx.fill();
+    const scared = Math.abs(sim.angle()) > 1.2 && air, hype = air && sim.airF > 30;
+    ctx.fillStyle = '#00e5ff'; ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 6;
+    if (scared) { ctx.beginPath(); ctx.arc(5.5, -1, 3.2, 0, 7); ctx.fill(); ctx.fillStyle = '#0b1a22'; ctx.beginPath(); ctx.arc(5.5, -1, 1.2, 0, 7); ctx.fill(); }
+    else if (hype) { ctx.beginPath(); ctx.moveTo(2, 0); ctx.lineTo(5.5, -4); ctx.lineTo(9, 0); ctx.lineWidth = 2; ctx.strokeStyle = '#00e5ff'; ctx.stroke(); }
+    else if (gas) rr(2.5, -2.5, 6, 2.8, 1), ctx.fill();
+    else rr(2.5, -3.5, 6, 4.2, 1.5), ctx.fill();
+    ctx.shadowBlur = 0;
+    // antenna
+    ctx.strokeStyle = '#15171c'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-5, -9); ctx.lineTo(-9 - sim.speed * 0.5, -17); ctx.stroke();
+    ctx.fillStyle = '#ff4081'; ctx.beginPath(); ctx.arc(-9 - sim.speed * 0.5, -17, 2, 0, 7); ctx.fill();
+    servo(-5, 0, 2.6);
+    ctx.restore();
+    // near arm
+    const e1 = ik(sh[0], sh[1], grip[0], grip[1], 15, 15, 1);
+    servo(sh[0], sh[1], 4.5);
+    capsule(sh[0], sh[1], e1[0], e1[1], 6, '#90a4ae'); capsule(e1[0], e1[1], grip[0], grip[1], 5.5, '#90a4ae');
+    ctx.fillStyle = '#00e5ff'; ctx.save(); ctx.globalAlpha = 0.9; capsule(e1[0] + 1, e1[1] + 1.5, grip[0] - 1, grip[1] + 1.5, 1.2, '#00e5ff', 'rgba(0,0,0,0)'); ctx.restore();
+    servo(e1[0], e1[1], 3.4);
+    ctx.fillStyle = '#263238'; ctx.beginPath(); ctx.arc(grip[0], grip[1], 3.4, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ---------- scenery ----------
+function seeded(i) { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); }
+const farPeaks = [], midHills = [];
+for (let i = 0; i < 80; i++) farPeaks.push({ x: i * 260 + seeded(i) * 120, h: 140 + seeded(i + 9) * 170, w: 200 + seeded(i + 3) * 160, fall: seeded(i + 5) < 0.3 });
+for (let i = 0; i < 140; i++) midHills.push({ x: i * 170 + seeded(i + 40) * 80, h: 60 + seeded(i + 41) * 90, tree: seeded(i + 42) });
+
+function drawSky(t) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#120624'); g.addColorStop(0.45, '#3a0f4a'); g.addColorStop(0.72, '#a8326a'); g.addColorStop(0.9, '#ff7a45'); g.addColorStop(1, '#ffb347');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // stars
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 60; i++) { const sx = (seeded(i) * W * 1.3 - cam.x * 0.02) % W, sy = seeded(i + 99) * H * 0.4; ctx.globalAlpha = 0.25 + 0.5 * Math.abs(Math.sin(t * 0.02 + i)); ctx.fillRect((sx + W) % W, sy, 1.5, 1.5); }
+  ctx.globalAlpha = 1;
+  // striped sunset sun
+  const sx = W * 0.62 - cam.x * 0.01 % 40, sy = H * 0.66, r = Math.min(W, H) * 0.2;
+  const sg = ctx.createLinearGradient(0, sy - r, 0, sy + r); sg.addColorStop(0, '#ffe57f'); sg.addColorStop(1, '#ff4081');
+  ctx.save(); ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.clip(); ctx.fillStyle = sg; ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+  ctx.fillStyle = '#a8326a'; for (let k = 0; k < 6; k++) { const yy = sy + r * (0.15 + k * 0.15); ctx.fillRect(sx - r, yy, r * 2, 2 + k * 1.3); }
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,200,120,0.12)'; ctx.beginPath(); ctx.arc(sx, sy, r * 1.5, 0, 7); ctx.fill();
+}
+function drawFar(t) {
+  const base = H * 0.78 + (-cam.y - 200) * SC * 0.05;
+  ctx.fillStyle = '#2a0f3d';
+  for (const p of farPeaks) {
+    const x = (p.x - cam.x * 0.12) * SC; if (x < -400 * SC || x > W + 400 * SC) continue;
+    ctx.beginPath(); ctx.moveTo(x - p.w * SC, base); ctx.lineTo(x - p.w * 0.2 * SC, base - p.h * SC); ctx.lineTo(x, base - p.h * 1.08 * SC); ctx.lineTo(x + p.w * 0.25 * SC, base - p.h * 0.9 * SC); ctx.lineTo(x + p.w * SC, base); ctx.fill();
+    if (p.fall) {
+      // far-off waterfall down the face
+      const fx = x - p.w * 0.05 * SC, top = base - p.h * 0.9 * SC;
+      ctx.fillStyle = 'rgba(190,225,255,0.35)'; ctx.fillRect(fx, top, 4 * SC, base - top);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)'; for (let k = 0; k < 4; k++) { const yy = top + ((t * 1.5 + k * 40) % (base - top)); ctx.fillRect(fx, yy, 4 * SC, 6); }
+      ctx.fillStyle = '#2a0f3d';
+    }
+  }
+  ctx.fillRect(0, base - 1, W, H);
+  // ocean glint on the horizon (it's the coast!)
+  const og = ctx.createLinearGradient(0, base, 0, H); og.addColorStop(0, '#5c2a6a'); og.addColorStop(1, '#1a0a2a');
+  ctx.fillStyle = og; ctx.fillRect(0, base, W, H - base);
+  ctx.fillStyle = 'rgba(255,180,120,0.35)'; for (let k = 0; k < 14; k++) { const yy = base + 4 + k * 6; ctx.fillRect(W * 0.62 - 60 + Math.sin(t * 0.03 + k) * 20 - k * 4, yy, 120 + k * 8, 1.5); }
+}
+function drawMid(t) {
+  const base = H * 0.86 + (-cam.y - 200) * SC * 0.18;
+  for (const p of midHills) {
+    const x = (p.x - cam.x * 0.38) * SC; if (x < -300 || x > W + 300) continue;
+    ctx.fillStyle = '#1d0b2a'; ctx.beginPath(); ctx.ellipse(x, base, 130 * SC, p.h * SC, 0, Math.PI, 0); ctx.fill();
+    if (p.tree < 0.55) {   // pines
+      ctx.fillStyle = '#140720';
+      for (let k = 0; k < 3; k++) { const tx = x - 40 * SC + k * 34 * SC, ty = base - p.h * SC * (0.75 - Math.abs(k - 1) * 0.25); ctx.beginPath(); ctx.moveTo(tx, ty - 34 * SC); ctx.lineTo(tx + 11 * SC, ty); ctx.lineTo(tx - 11 * SC, ty); ctx.fill(); }
+    } else if (p.tree < 0.7) {   // power pylon with a blinking light
+      const ty = base - p.h * SC * 0.8; ctx.strokeStyle = '#140720'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x - 10 * SC, ty + 30 * SC); ctx.lineTo(x, ty - 40 * SC); ctx.lineTo(x + 10 * SC, ty + 30 * SC); ctx.moveTo(x - 16 * SC, ty - 22 * SC); ctx.lineTo(x + 16 * SC, ty - 22 * SC); ctx.stroke();
+      ctx.fillStyle = Math.floor(t / 40 + p.x) % 2 ? '#ff1744' : '#3d0a14'; ctx.beginPath(); ctx.arc(x, ty - 42 * SC, 2.5, 0, 7); ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#1d0b2a'; ctx.fillRect(0, base, W, H);
+}
+
+// ---------- world (terrain etc.), drawn in world coords ----------
+const SURF = {
+  road: { top: '#3a3d46', body: '#24262d', edge: '#55596a' },
+  dirt: { top: '#7a4a2a', body: '#3a2216', edge: '#a0653a' },
+  rock: { top: '#6b6f78', body: '#34363d', edge: '#8a8f9a' },
+  bridge: { top: '#6d4c41', body: '#3a2216', edge: '#8d6e63' },
+  grave: { top: '#3b2a52', body: '#1b1028', edge: '#5e4a80' },
+  cliff: { top: '#4a2e1e', body: '#2a1810', edge: '#4a2e1e' },
+  water: { top: '#1e88e5', body: '#0d47a1', edge: '#64b5f6' }
+};
+let terrainPath = null;
+function buildTerrainPath() {
+  terrainPath = new Path2D();
+  const P = track.pts; terrainPath.moveTo(P[0][0], 3000);
+  for (const [x, y] of P) terrainPath.lineTo(x, y);
+  terrainPath.lineTo(P[P.length - 1][0], 3000); terrainPath.closePath();
+}
+buildTerrainPath();
+
+function drawWaterfall(g, t) {
+  const x1 = g.x1, x2 = g.x2, top = g.top - 130, bot = g.water;
+  // back rock lip the river pours over
+  ctx.fillStyle = '#2a1810';
+  ctx.beginPath(); ctx.moveTo(x1 - 30, g.top + 40); ctx.lineTo(x1 - 10, top + 10); ctx.lineTo(x1 + 40, top - 10); ctx.lineTo(x2 - 40, top - 14); ctx.lineTo(x2 + 10, top + 6); ctx.lineTo(x2 + 30, g.top + 40); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x1, g.top, x2 - x1, bot - g.top);
+  // the falling water
+  const fx1 = x1 + 26, fx2 = x2 - 26, wg = ctx.createLinearGradient(0, top, 0, bot);
+  wg.addColorStop(0, 'rgba(120,200,255,0.85)'); wg.addColorStop(1, 'rgba(60,140,230,0.75)');
+  ctx.fillStyle = wg; ctx.fillRect(fx1, top, fx2 - fx1, bot - top);
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2;
+  for (let k = 0; k < 26; k++) {
+    const lx = fx1 + ((k * 37) % (fx2 - fx1)), len = 30 + (k * 13) % 50, yy = top + ((t * (4 + (k % 3)) + k * 61) % (bot - top));
+    ctx.beginPath(); ctx.moveTo(lx, yy); ctx.lineTo(lx, Math.min(bot, yy + len)); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(fx1 - 4, top - 2, fx2 - fx1 + 8, 5);   // white lip
+  // pool + foam
+  ctx.fillStyle = '#0d47a1'; ctx.fillRect(x1, bot - 30, x2 - x1, 60);
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  for (let k = 0; k < 18; k++) { const bx = fx1 - 10 + ((k * 29) % (fx2 - fx1 + 20)), by = bot - 30 + Math.sin(t * 0.1 + k) * 4; ctx.beginPath(); ctx.arc(bx, by, 6 + (k % 3) * 3, 0, 7); ctx.fill(); }
+  // faint rainbow in the mist
+  ctx.save(); ctx.globalAlpha = 0.16; ['#ff1744', '#ffd740', '#76ff03', '#00e5ff', '#d500f9'].forEach((c, i) => { ctx.strokeStyle = c; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc((x1 + x2) / 2, bot + 40, (x2 - x1) * 0.55 + i * 5, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }); ctx.restore();
+  if (Math.random() < 0.5) puff(fx1 + Math.random() * (fx2 - fx1), bot - 30, 'rgba(255,255,255,0.5)', 1, 0.6, 1.4, 70, 10);
+}
+
+function drawTerrain(t) {
+  const P = track.pts, viewL = cam.x - 80, viewR = cam.x + W / SC + 80;
+  // body
+  const bg = ctx.createLinearGradient(0, -600, 0, 900); bg.addColorStop(0, '#4a2a18'); bg.addColorStop(1, '#170c07');
+  ctx.fillStyle = bg; ctx.fill(terrainPath);
+  // strata lines inside the dirt
+  ctx.save(); ctx.clip(terrainPath);
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 3;
+  for (let k = 1; k < 7; k++) { ctx.beginPath(); let started = false; for (const [x, y] of P) { if (x < viewL || x > viewR) continue; started ? ctx.lineTo(x, y + k * 26 + Math.sin(x * 0.01 + k) * 6) : ctx.moveTo(x, y + k * 26); started = true; } ctx.stroke(); }
+  // the graveyard ground is purple
+  const gx = M.drop.x; const gg = ctx.createLinearGradient(0, M.drop.top + 150, 0, M.drop.top + 700); gg.addColorStop(0, '#2b1d40'); gg.addColorStop(1, '#0e0818');
+  ctx.fillStyle = gg; ctx.fillRect(gx + 2, -3000, 99999, 6000);
+  // the bridge ravine: under the planks it's a drop with a creek
+  for (const b of M.bridges) {
+    const y0 = sim.groundY(b.x1), rg = ctx.createLinearGradient(0, y0, 0, y0 + 240); rg.addColorStop(0, '#0c0610'); rg.addColorStop(1, '#05030a');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.moveTo(b.x1 + 10, y0 + 6); ctx.lineTo(b.x2 - 10, y0 + 6); ctx.lineTo(b.x2 - 60, y0 + 260); ctx.lineTo(b.x1 + 60, y0 + 260); ctx.fill();
+    ctx.fillStyle = '#1e88e5'; ctx.fillRect(b.x1 + 70, y0 + 230, b.x2 - b.x1 - 140, 14);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)'; for (let k = 0; k < 8; k++) ctx.fillRect(b.x1 + 80 + ((t * 2 + k * 40) % (b.x2 - b.x1 - 170)), y0 + 234, 12, 2);
+  }
+  ctx.restore();
+  // surface stripes by type
+  for (let i = 0; i < P.length - 1; i++) {
+    const [x1, y1] = P[i], [x2, y2] = P[i + 1]; if (x2 < viewL || x1 > viewR) continue;
+    const ty = track.surf[i], s = SURF[ty] || SURF.dirt;
+    if (ty === 'cliff' || ty === 'water') continue;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = s.top; ctx.lineWidth = ty === 'bridge' ? 9 : 12; ctx.beginPath(); ctx.moveTo(x1, y1 + 5); ctx.lineTo(x2, y2 + 5); ctx.stroke();
+    ctx.strokeStyle = s.edge; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    if (ty === 'dirt' && (i % 3 === 0)) {   // grass tufts
+      ctx.strokeStyle = '#5d7a2a'; ctx.lineWidth = 1.5; const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx - 3, my - 7); ctx.moveTo(mx + 2, my); ctx.lineTo(mx + 4, my - 8); ctx.stroke();
+    }
+    if (ty === 'rock') { ctx.fillStyle = '#4a4d55'; ctx.beginPath(); ctx.arc(x2, y2 + 4, 9, Math.PI, 0); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x2 - 4, y2 - 3, 5, 2); }
+    if (ty === 'road' && i % 2 === 0) { ctx.strokeStyle = '#ffd740'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x1, y1 + 9); ctx.lineTo(x1 + (x2 - x1) * 0.5, y1 + (y2 - y1) * 0.5 + 9); ctx.stroke(); }
+    if (ty === 'grave' && i % 4 === 0) { ctx.strokeStyle = '#d500f9'; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x1, y1 + 1); ctx.lineTo(x2, y2 + 1); ctx.stroke(); ctx.globalAlpha = 1; }
+  }
+  // bridges: planks, posts and rope rails
+  for (const b of M.bridges) {
+    const Y = x => sim.groundY(x);
+    ctx.fillStyle = '#3e2723'; [b.x1 + 8, b.x2 - 8].forEach(px => { ctx.fillRect(px - 5, Y(px) - 46, 10, 60); ctx.fillStyle = '#ffd740'; ctx.fillRect(px - 5, Y(px) - 48, 10, 4); ctx.fillStyle = '#3e2723'; });
+    for (let x = b.x1 + 4; x < b.x2 - 4; x += 14) { const y = Y(x); ctx.fillStyle = (x / 14 | 0) % 3 ? '#8d6e63' : '#6d4c41'; ctx.fillRect(x, y - 1, 12, 7); }
+    ctx.strokeStyle = '#a1887f'; ctx.lineWidth = 2; for (const off of [30, 18]) { ctx.beginPath(); ctx.moveTo(b.x1 + 8, Y(b.x1) - 44 + (30 - off)); ctx.quadraticCurveTo((b.x1 + b.x2) / 2, Y((b.x1 + b.x2) / 2) - off + 6, b.x2 - 8, Y(b.x2) - 44 + (30 - off)); ctx.stroke(); }
+  }
+  // cliff walls (the gap sides) get strata
+  for (const g of M.gaps) {
+    for (const [wx, dir] of [[g.x1, 1], [g.x2, -1]]) {
+      const top = dir > 0 ? g.top : g.land;
+      ctx.fillStyle = '#5d3a24'; ctx.fillRect(dir > 0 ? wx - 8 : wx, top, 8, g.water - top);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; for (let k = 0; k < 8; k++) ctx.fillRect(dir > 0 ? wx - 8 : wx, top + 20 + k * 36, 8, 4);
+    }
+    // warning posts on the lip
+    ctx.fillStyle = '#263238'; ctx.fillRect(g.x1 - 50, g.top - 52, 4, 52);
+    ctx.fillStyle = '#ffc400'; ctx.beginPath(); ctx.moveTo(g.x1 - 48, g.top - 72); ctx.lineTo(g.x1 - 35, g.top - 50); ctx.lineTo(g.x1 - 61, g.top - 50); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'center'; ctx.fillText('!', g.x1 - 48, g.top - 54);
+  }
+  // wind zones: windsock + streaks
+  for (const w of M.wind) {
+    const g = M.gaps.find(g => g.windy), sx = g.x1 - 90, sy = g.top - 70 + (sim.groundY(g.x1 - 90) - g.top);
+    const str = Math.abs(windStrength(t));
+    ctx.fillStyle = '#263238'; ctx.fillRect(sx - 2, sy, 4, 70);
+    ctx.save(); ctx.translate(sx, sy + 4); ctx.rotate(-Math.PI / 2 + (Math.PI / 2) * Math.min(1, 0.25 + str * 0.75) + Math.sin(t * 0.3) * 0.08);
+    for (let k = 0; k < 4; k++) { ctx.fillStyle = k % 2 ? '#fff' : '#ff3d00'; ctx.beginPath(); ctx.moveTo(-k * 7, -5 + k * 0.8); ctx.lineTo(-k * 7 - 7, -4.2 + k * 0.8); ctx.lineTo(-k * 7 - 7, 4.2 - k * 0.8); ctx.lineTo(-k * 7, 5 - k * 0.8); ctx.fill(); }
+    ctx.restore();
+  }
+}
+function windStrength(t) { return 0.5 + 0.5 * Math.sin(t * 0.021) * Math.sin(t * 0.0073 + 1); }
+
+function drawLandmarks(t) {
+  // highway off-ramp start: guard rail + exit sign
+  ctx.strokeStyle = '#90a4ae'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-600, -26); ctx.lineTo(520, -26); ctx.stroke();
+  for (let x = -580; x < 520; x += 60) { ctx.fillStyle = '#546e7a'; ctx.fillRect(x, -26, 4, 26); }
+  ctx.fillStyle = '#263238'; ctx.fillRect(250, -160, 6, 160); ctx.fillRect(390, -160, 6, 160);
+  rr(220, -210, 210, 64, 6); ctx.fillStyle = '#00695c'; ctx.fill(); ctx.strokeStyle = '#e0f2f1'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = '#e0f2f1'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center'; ctx.fillText('EXIT 88', 325, -186); ctx.font = 'bold 13px monospace'; ctx.fillText('COASTAL TRAIL ➜', 325, -164);
+  // checkpoint gates
+  M.checkpoints.forEach((c, i) => {
+    const gy = sim.groundY(c.x), on = sim.cpIdx > i;
+    ctx.fillStyle = '#37474f'; ctx.fillRect(c.x - 2, gy - 92, 4, 92);
+    ctx.fillStyle = on ? '#76ff03' : '#ff9100'; ctx.beginPath(); ctx.moveTo(c.x + 2, gy - 92); ctx.lineTo(c.x + 34, gy - 84 + Math.sin(t * 0.15 + i) * 2); ctx.lineTo(c.x + 2, gy - 74); ctx.fill();
+    ctx.fillStyle = '#120a00'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'left'; ctx.fillText('CP' + (i + 1), c.x + 6, gy - 80);
+  });
+  // arcade graveyard: CRT tombstones + broken cabinets + neon sign
+  const base = sim.groundY(M.finish + 200);
+  for (let k = 0; k < 14; k++) {
+    const x = M.drop.x + 120 + k * 80 + seeded(k) * 30, y = sim.groundY(x);
+    if (!isFinite(y)) continue;
+    if (k % 3 === 2) {   // tilted dead arcade cabinet
+      ctx.save(); ctx.translate(x, y + 4); ctx.rotate((seeded(k + 4) - 0.5) * 0.3);
+      ctx.fillStyle = '#1a1226'; ctx.fillRect(-16, -70, 32, 70); ctx.fillStyle = '#0a0a12'; ctx.fillRect(-11, -60, 22, 18);
+      ctx.fillStyle = Math.random() < 0.05 ? '#76ff03' : '#16301a'; ctx.fillRect(-9, -58, 18, 14); ctx.fillStyle = '#d500f9'; ctx.fillRect(-16, -72, 32, 4); ctx.restore();
+    } else {   // CRT tombstone
+      ctx.fillStyle = '#2a2236'; rr(x - 14, y - 34, 28, 36, 8); ctx.fill();
+      ctx.fillStyle = '#0d1a14'; rr(x - 9, y - 28, 18, 14, 3); ctx.fill();
+      ctx.fillStyle = `rgba(118,255,3,${0.25 + 0.25 * Math.sin(t * 0.08 + k)})`; ctx.font = 'bold 7px monospace'; ctx.textAlign = 'center'; ctx.fillText('RIP', x, y - 18);
+    }
+  }
+  // finish arch
+  const fx = M.finish, fy = sim.groundY(fx);
+  ctx.fillStyle = '#263238'; ctx.fillRect(fx - 4, fy - 150, 8, 150); ctx.fillRect(fx + 96, fy - 150, 8, 150);
+  for (let r = 0; r < 2; r++) for (let k = 0; k < 13; k++) { ctx.fillStyle = (k + r) % 2 ? '#fff' : '#111'; ctx.fillRect(fx - 4 + k * 8.3, fy - 150 + r * 8, 8.3, 8); }
+  ctx.save(); ctx.shadowColor = '#d500f9'; ctx.shadowBlur = 14; ctx.fillStyle = '#ea80fc'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('ARCADE', fx + 50, fy - 190); ctx.fillStyle = '#76ff03'; ctx.shadowColor = '#76ff03'; ctx.fillText(Math.floor(t / 50) % 7 ? 'GRAVEYARD' : 'GRAV YARD', fx + 50, fy - 164); ctx.restore();
+}
+
+// ---------- HUD ----------
+function drawHUD(t) {
+  const s = Math.max(0.75, Math.min(1.25, H / 560));
+  ctx.save(); ctx.scale(s, s); const w = W / s;
+  ctx.fillStyle = 'rgba(10,6,20,0.72)'; rr(10, 10, 250, 54, 6); ctx.fill(); ctx.strokeStyle = '#ff9100'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.font = 'bold 20px monospace'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffd740'; ctx.fillText(fmt(sim.t), 20, 36);
+  ctx.font = 'bold 12px monospace'; ctx.fillStyle = sim.faults ? '#ff5252' : '#80deea'; ctx.fillText(`FAULTS ${sim.faults}`, 150, 30);
+  ctx.fillStyle = '#ea80fc'; ctx.fillText(`FLIPS ${sim.flips}`, 150, 48);
+  ctx.fillStyle = '#80deea'; ctx.fillText(sim.kid ? 'KID MODE' : 'P1', 20, 56);
+  // progress bar with checkpoints
+  const bw = Math.min(360, w - 300), bx = w - bw - 16, by = 20;
+  ctx.fillStyle = 'rgba(10,6,20,0.72)'; rr(bx - 8, by - 8, bw + 16, 30, 6); ctx.fill();
+  ctx.fillStyle = '#2a2140'; ctx.fillRect(bx, by + 4, bw, 6);
+  const prog = Math.max(0, Math.min(1, (sim.mid().x - M.start) / (M.finish - M.start)));
+  ctx.fillStyle = '#ff9100'; ctx.fillRect(bx, by + 4, bw * prog, 6);
+  M.checkpoints.forEach((c, i) => { const cx = bx + bw * (c.x - M.start) / (M.finish - M.start); ctx.fillStyle = sim.cpIdx > i ? '#76ff03' : '#5a4a7a'; ctx.fillRect(cx - 1.5, by, 3, 14); });
+  M.gaps.forEach(g => { const cx = bx + bw * (g.x1 - M.start) / (M.finish - M.start); ctx.fillStyle = '#40c4ff'; ctx.fillRect(cx, by + 11, 6, 3); });
+  ctx.fillStyle = '#ffd740'; ctx.fillRect(bx + bw - 2, by - 2, 4, 18);
+  // lean meter: shows what the stick is doing
+  ctx.fillStyle = 'rgba(10,6,20,0.72)'; rr(126, 70, 134, 24, 5); ctx.fill();
+  ctx.fillStyle = '#2a2140'; ctx.fillRect(136, 81, 114, 3);
+  ctx.fillStyle = '#5a4a7a'; ctx.fillRect(192, 76, 2, 13);
+  ctx.fillStyle = Math.abs(sim.lean) > 0.05 ? '#ffd740' : '#80deea'; ctx.beginPath(); ctx.arc(193 + sim.lean * 54, 82.5, 5, 0, 7); ctx.fill();
+  ctx.font = 'bold 8px monospace'; ctx.fillStyle = '#8a8fa8'; ctx.textAlign = 'left'; ctx.fillText('BACK', 136, 92); ctx.textAlign = 'right'; ctx.fillText('FWD', 250, 92); ctx.textAlign = 'left';
+  // speedo
+  ctx.fillStyle = 'rgba(10,6,20,0.72)'; rr(10, 70, 110, 24, 5); ctx.fill();
+  ctx.fillStyle = '#80deea'; ctx.font = 'bold 12px monospace'; ctx.fillText(`${Math.round(sim.speed * 6)} KM/H`, 20, 87);
+  if (sim.inWind && windStrength(t) > 0.55 && !sim.crashed) {
+    ctx.fillStyle = `rgba(255,255,255,${0.6 + 0.4 * Math.sin(t * 0.3)})`; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.fillText('⟵ GUST! LEAN INTO IT', w / 2, 92);
+  }
+  // popups
+  popups.forEach((p, i) => {
+    const k = p.life / p.max, a = Math.min(1, k * 2.5);
+    ctx.globalAlpha = a; ctx.font = `bold ${Math.round(26 * p.size)}px monospace`; ctx.textAlign = 'center';
+    ctx.fillStyle = '#000'; ctx.fillText(p.text, w / 2 + 2, 140 + i * 34 - (1 - k) * 20 + 2);
+    ctx.fillStyle = p.col; ctx.fillText(p.text, w / 2, 140 + i * 34 - (1 - k) * 20);
+  });
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  // touch buttons
+  if (isTouch && state === 'ride') {
+    for (const b of touchButtons()) {
+      const on = b.id === 'cp' ? touch.cpHeld : touch[b.id];
+      ctx.fillStyle = on ? 'rgba(255,145,0,0.55)' : 'rgba(20,12,36,0.45)'; rr(b.x, b.y, b.w, b.h, 12); ctx.fill();
+      ctx.strokeStyle = b.id === 'gas' ? '#76ff03' : (b.id === 'brake' ? '#ff5252' : '#80deea'); ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = `bold ${b.id === 'cp' ? 13 : Math.round(b.h * 0.38)}px monospace`; ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h * (b.id === 'cp' ? 0.68 : 0.55));
+      if (b.sub) { ctx.font = 'bold 9px monospace'; ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillText(b.sub, b.x + b.w / 2, b.y + b.h - 8); }
+    }
+  }
+}
+
+// ---------- crash debris (the robot comes apart!) ----------
+function spawnDebris(why) {
+  const [R, F, Hd] = sim.p, vx = (Hd.x - Hd.px) * 2, vy = (Hd.y - Hd.py) * 2;
+  debris = [
+    { kind: 'head', x: Hd.x, y: Hd.y, vx: vx + 1, vy: vy - 5, a: 0, va: 0.3 },
+    { kind: 'torso', x: Hd.x - 4, y: Hd.y + 18, vx: vx * 0.7, vy: vy - 3, a: 0, va: -0.12 },
+    { kind: 'arm', x: Hd.x + 8, y: Hd.y + 20, vx: vx + 3, vy: vy - 6, a: 0, va: 0.45 },
+    { kind: 'leg', x: Hd.x - 2, y: Hd.y + 36, vx: vx * 0.5 - 1, vy: vy - 2, a: 0, va: -0.3 }
+  ];
+  for (let k = 0; k < 6; k++) debris.push({ kind: 'bolt', x: Hd.x, y: Hd.y + 20, vx: (Math.random() - 0.5) * 8, vy: -Math.random() * 7, a: 0, va: Math.random() });
+  for (let k = 0; k < 20; k++) parts.push({ x: Hd.x, y: Hd.y, vx: (Math.random() - 0.5) * 7, vy: -Math.random() * 6, life: 30, max: 30, col: Math.random() < 0.5 ? '#ffd740' : '#ff6d00', sz: 2.5, g: 0.25 });
+  if (why === 'water') for (let k = 0; k < 30; k++) parts.push({ x: Hd.x, y: Hd.y, vx: (Math.random() - 0.5) * 6, vy: -Math.random() * 8, life: 45, max: 45, col: 'rgba(200,235,255,0.9)', sz: 4, g: 0.25 });
+}
+function updateDebris() {
+  for (const d of debris) {
+    d.vy += 0.3; d.x += d.vx; d.y += d.vy; d.a += d.va;
+    const gy = sim.groundY(d.x);
+    if (isFinite(gy) && d.y > gy - 4 && d.y < gy + 40) { d.y = gy - 4; d.vy *= -0.4; d.vx *= 0.75; d.va *= 0.7; }
+  }
+}
+function drawDebris() {
+  for (const d of debris) {
+    ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.a);
+    if (d.kind === 'head') {
+      rr(-10, -9, 21, 17, 4); ctx.fillStyle = '#b0bec5'; ctx.fill(); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2; ctx.stroke();
+      rr(0, -5, 10, 8, 2); ctx.fillStyle = '#0b1a22'; ctx.fill();
+      ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(2.5, -3); ctx.lineTo(8, 2); ctx.moveTo(8, -3); ctx.lineTo(2.5, 2); ctx.stroke();   // X_X
+    } else if (d.kind === 'torso') { rr(-7, -14, 14, 28, 4); ctx.fillStyle = '#78909c'; ctx.fill(); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = '#00e5ff'; ctx.fillRect(3, -10, 1.6, 20); }
+    else if (d.kind === 'arm') { capsule(0, -12, 0, 0, 6, '#90a4ae'); capsule(0, 0, 4, 12, 5.5, '#90a4ae'); servo(0, 0, 3.4); servo(0, -12, 4); }
+    else if (d.kind === 'leg') { capsule(0, -14, 0, 0, 7, '#90a4ae'); capsule(0, 0, 0, 14, 6, '#90a4ae'); servo(0, 0, 3.6); ctx.fillStyle = '#263238'; rr(-5, 12, 11, 5, 2); ctx.fill(); }
+    else { ctx.fillStyle = '#cfd8dc'; ctx.fillRect(-2, -2, 4, 4); }
+    ctx.restore();
+  }
+}
+
+// ---------- main loop ----------
+const CRASH_LINES = { head: ['FACEPLANT!', 'ARM POPPED OFF!', 'HEAD OVER HEELS!', 'SPARE PARTS EVERYWHERE!'], water: ['SPLASHDOWN!', 'RUST ALERT!', 'GLUG GLUG!'] };
+let last = performance.now(), acc = 0, frame = 0;
+function tick(now) {
+  acc += Math.min(100, now - last); last = now;
+  while (acc >= 1000 / 60) { acc -= 1000 / 60; update(); }
+  render();
+  requestAnimationFrame(tick);
+}
+function update() {
+  frame++;
+  const inp = readInput();
+  if (inp.kidT) { sim.kid = !sim.kid; addPop(sim.kid ? 'KID MODE ON' : 'KID MODE OFF', '#80deea', 60, 0.8); }
+  if (state === 'title') { const ps = document.getElementById('padStat'); if (ps) { const t = padName ? '🎮 Controller connected: ' + padName.slice(0, 40) : '🎮 Controller: press any button to connect it'; if (ps.textContent !== t) { ps.textContent = t; ps.style.color = padName ? '#76ff03' : '#8a8fa8'; } } if (inp.gas > 0.5 && !card.classList.contains('hidden') && frame > 20) begin(); return; }
+  if (state === 'done') { if (inp.restart) begin(); return; }
+  if (inp.restart) { begin(); return; }
+  sim.step(inp);
+  for (const e of sim.events) {
+    if (e.k === 'crash') { const l = CRASH_LINES[e.why]; addPop(l[Math.floor(Math.random() * l.length)], '#ff5252', 80, 1.1); spawnDebris(e.why); noise(0.35, 0.18, e.why === 'water' ? 600 : 1800); blip(90, 0.4, 'sawtooth', 0.08); }
+    if (e.k === 'respawn') { debris = []; addPop('REBUILT! GO GO GO', '#76ff03', 50, 0.9); blip(660, 0.08); setTimeout(() => blip(880, 0.1), 80); const m = sim.mid(); for (let k = 0; k < 16; k++) parts.push({ x: m.x + (Math.random() - 0.5) * 60, y: m.y - 40 + (Math.random() - 0.5) * 60, vx: 0, vy: -1, life: 30, max: 30, col: '#80deea', sz: 3, g: 0 }); }
+    if (e.k === 'flip') { addPop(`${e.n > 1 ? e.n + 'x ' : ''}${e.back ? 'BACKFLIP' : 'FRONTFLIP'}!`, '#ea80fc', 70, 1); blip(520, 0.12, 'triangle'); setTimeout(() => blip(780, 0.15, 'triangle'), 90); }
+    if (e.k === 'air') { addPop(`BIG AIR ${(e.f / 60).toFixed(1)}s`, '#40c4ff', 55, 0.8); }
+    if (e.k === 'cp') { addPop(`CHECKPOINT ${e.n}`, '#76ff03', 55, 0.9); blip(990, 0.1, 'square', 0.05); }
+    if (e.k === 'finish') { addPop('FINISH!', '#ffd740', 120, 1.5); blip(523, 0.15); setTimeout(() => blip(659, 0.15), 140); setTimeout(() => blip(784, 0.3), 280); setTimeout(showResults, 1600); }
+  }
+  // landing / ride dust
+  const [R, F] = sim.p;
+  if (sim.contact[0] && sim.speed > 3 && Math.random() < 0.5) puff(R.x - 10, R.y + 16, sim.onSurf[0] === 'road' ? 'rgba(160,160,170,0.5)' : (sim.onSurf[0] === 'grave' ? 'rgba(150,110,200,0.5)' : 'rgba(170,110,70,0.55)'), 1, 1, 0.8, 30, 5);
+  if (sim.contact[0] && sim.gas && sim.speed < 2.5 && Math.random() < 0.6) puff(R.x - 8, R.y + 14, 'rgba(170,110,70,0.7)', 2, 2, 2, 25, 4);   // wheelspin roost
+  if (sim.inWind && Math.random() < 0.6) parts.push({ x: cam.x + W / SC + 20, y: cam.y + Math.random() * H / SC, vx: -9 - Math.random() * 6, vy: 0.3, life: 80, max: 80, col: 'rgba(255,255,255,0.35)', sz: 0, streak: 1, g: 0 });
+  if (sim.crashed) updateDebris();
+  // particles + popups
+  for (const p of parts) { p.x += p.vx; p.y += p.vy; p.vy += p.g; p.life--; }
+  parts = parts.filter(p => p.life > 0); if (parts.length > 500) parts.splice(0, parts.length - 500);
+  popups.forEach(p => p.life--); popups = popups.filter(p => p.life > 0).slice(-4);
+  // engine
+  if (eng && AC) {
+    const rev = sim.crashed || sim.finished ? 0 : sim.gas;
+    const f = 45 + sim.speed * 9 + rev * 30 + (sim.airF && rev ? 40 : 0);
+    eng.o1.frequency.setTargetAtTime(f, AC.currentTime, 0.05); eng.o2.frequency.setTargetAtTime(f, AC.currentTime, 0.05);
+    eng.f.frequency.setTargetAtTime(400 + rev * 900, AC.currentTime, 0.08);
+    eng.g.gain.setTargetAtTime(muted || state !== 'ride' ? 0 : 0.025 + rev * 0.03, AC.currentTime, 0.1);
+  }
+}
+function render() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // camera: follow with a little look-ahead
+  const m = sim.mid(), vx = sim.p[0].x - sim.p[0].px;
+  const tx = m.x - W / SC * 0.36 + Math.max(-60, Math.min(160, vx * 22)), ty = m.y - H / SC * 0.56;
+  cam.x += (tx - cam.x) * 0.1; cam.y += (ty - cam.y) * 0.08;
+  drawSky(frame); drawFar(frame); drawMid(frame);
+  ctx.save(); ctx.scale(SC, SC); ctx.translate(-cam.x, -cam.y);
+  for (const g of M.gaps) if (g.x2 > cam.x - 300 && g.x1 < cam.x + W / SC + 300) drawWaterfall(g, frame);
+  drawTerrain(frame); drawLandmarks(frame);
+  for (const p of parts) { if (p.streak) { ctx.strokeStyle = p.col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 30, p.y); ctx.stroke(); continue; } ctx.globalAlpha = Math.max(0, p.life / p.max); ctx.fillStyle = p.col; ctx.beginPath(); ctx.arc(p.x, p.y, p.sz * (1.6 - p.life / p.max * 0.6), 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  drawBikeAndRider(frame, !!sim.crashed, sim.body, !sim.contact[0] && !sim.contact[1], sim.gas);
+  if (sim.crashed) drawDebris();
+  ctx.restore();
+  drawHUD(frame);
+}
+showTitle();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[FX LAB] SPARE PARTS SMASH</title>
+  <!-- install as an app ("Add to Home Screen") -> opens full screen, landscape, no browser bars -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#05030d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Parts Smash" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #05030d;
+      color: #fff;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #gameWrap {
+      position: relative;
+      width: 98vw;
+      height: 96vh;
+      border: 3px solid #00e5ff;
+      box-shadow: 0 0 36px rgba(0, 229, 255, 0.4), inset 0 0 22px rgba(255, 64, 129, 0.25);
+      background: #090612;
+    }
+    #gameCanvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    #hangarOverlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(5, 3, 13, 0.45);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 18px;
+      z-index: 10;
+    }
+
+    .title80s {
+      font-size: 32px;
+      font-weight: 900;
+      letter-spacing: 4px;
+      color: #ffd740;
+      text-shadow: 0 0 12px #ff4081, 3px 3px 0px #ff4081;
+    }
+    .subtitle { color: #00e5ff; font-size: 11px; letter-spacing: 3px; margin-top: 2px; }
+    .squadGrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 100%; }
+ .pCard {
+   background: rgba(13, 11, 26, 0.38);
+   border: 2px solid #00e5ff;
+   padding: 8px;
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
+   box-shadow: 0 0 12px rgba(0, 229, 255, 0.2);
+ }
+
+    .nameInput {
+      background: #090612;
+      border: 1px solid #ffd740;
+      color: #ffd740;
+      font-family: inherit;
+      font-weight: bold;
+      font-size: 12px;
+      width: 92px;
+      padding: 2px 5px;
+      text-transform: uppercase;
+      user-select: text;
+    }
+    .pHeader { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #3a2e5c; padding-bottom: 4px; font-weight: bold; font-size: 12px; }
+       .previewSpacer { height: 105px; border: 1px dashed rgba(255, 255, 255, 0.25); background: transparent; position: relative; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 3px; font-size: 10px; color: rgba(255, 255, 255, 0.65); }
+    .partRow { display: flex; justify-content: space-between; align-items: center; background: #160d2b; padding: 4px 6px; border: 1px solid #3a2e5c; font-size: 10px; }
+    .partRow span { color: #ffd740; font-weight: bold; }
+    button.cyberBtn { background: #190a36; color: #00e5ff; border: 1px solid #00e5ff; padding: 2px 6px; font-family: inherit; font-size: 10px; font-weight: bold; cursor: pointer; }
+    button.cyberBtn:hover { background: #00e5ff; color: #05030d; }
+    #deployBtn {
+      background: linear-gradient(90deg, #ff4081, #7c4dff);
+      color: #fff;
+      border: 2px solid #ffd740;
+      padding: 9px 32px;
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 3px;
+      font-family: inherit;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(255, 64, 129, 0.65);
+    }
+    #deployBtn:hover { transform: scale(1.04); box-shadow: 0 0 28px #ffd740; }
+    .controlsHint { font-size: 10px; color: #b39ddb; text-align: center; }
+
+    /* ---- hangar cards: glass panels with a holo preview window ---- */
+    .squadGrid { gap: 12px; }
+    .pCard { background: linear-gradient(180deg, rgba(20,12,40,0.55), rgba(8,5,20,0.72)); border: 2px solid var(--team); box-shadow: 0 0 14px color-mix(in srgb, var(--team) 35%, transparent), inset 0 0 18px rgba(0,0,0,0.4); backdrop-filter: blur(3px); padding: 8px; gap: 5px; }
+    .pCard.off { opacity: 0.55; }
+    .pHeader { border-bottom: 1px solid color-mix(in srgb, var(--team) 40%, #3a2e5c); font-size: 13px; }
+    .nameInput { font-size: 14px; width: 110px; background: rgba(0,0,0,0.45); }
+    .modeChip { font-size: 12px; padding: 4px 10px; background: rgba(0,0,0,0.4); }
+    .previewWin { position: relative; height: clamp(100px, 22vh, 175px); border: 1px solid color-mix(in srgb, var(--team) 45%, transparent);
+      background: radial-gradient(ellipse at 50% 85%, color-mix(in srgb, var(--team) 14%, transparent), transparent 60%), rgba(4,2,12,0.35); overflow: hidden; }
+    .previewCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .corner { position: absolute; width: 10px; height: 10px; border-color: var(--team); border-style: solid; border-width: 0; }
+    .corner.tl { top: 3px; left: 3px; border-top-width: 2px; border-left-width: 2px; }
+    .corner.tr { top: 3px; right: 3px; border-top-width: 2px; border-right-width: 2px; }
+    .corner.bl { bottom: 3px; left: 3px; border-bottom-width: 2px; border-left-width: 2px; }
+    .corner.br { bottom: 3px; right: 3px; border-bottom-width: 2px; border-right-width: 2px; }
+    .winTag { position: absolute; bottom: 6px; font-size: 10px; letter-spacing: 1px; padding: 1px 5px; background: rgba(0,0,0,0.55); }
+    .winTag.left { left: 16px; color: #b39ddb; }
+    .winTag.right { right: 16px; color: #ffd740; max-width: 58%; text-align: right; }
+    .winOff { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #888; font-size: 13px; letter-spacing: 2px; text-align: center; }
+    .winOff small { font-size: 10px; color: #666; }
+    .partRow { padding: 3px 4px; gap: 6px; background: rgba(22,13,43,0.75); }
+    .partText { flex: 1; display: flex; flex-direction: column; align-items: center; line-height: 1.1; text-align: center; }
+    .partText small { font-size: 9px; color: #9b8fc4; letter-spacing: 2px; }
+    .partText span { font-size: 13px; color: #ffd740; font-weight: bold; letter-spacing: 1px; }
+    .arrowBtn { font-size: 18px !important; line-height: 1; padding: 2px 9px !important; min-width: 30px; }
+    /* tinted glass: smoked tint, diagonal reflection, lit top edge */
+    .previewWin::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(115deg, rgba(255,255,255,0) 30%, rgba(255,255,255,0.10) 38%, rgba(255,255,255,0.02) 44%, rgba(255,255,255,0) 50%, rgba(255,255,255,0.06) 72%, rgba(255,255,255,0) 76%),
+                  linear-gradient(180deg, rgba(255,255,255,0.14), rgba(255,255,255,0) 6%),
+                  linear-gradient(180deg, color-mix(in srgb, var(--team) 10%, rgba(10,4,30,0.18)), rgba(0,0,0,0.22));
+      box-shadow: inset 0 0 22px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.25); }
+    .winTag, .winOff, .corner { z-index: 2; }
+    /* controller status sits at the TOP of the preview so it never runs into the special-move name */
+    .winTag.left { top: 6px; bottom: auto; }
+    .joinTag { color: #ffd740; animation: joinBlink 1.1s steps(2, start) infinite; }
+    @keyframes joinBlink { 50% { opacity: 0.25; } }
+    #buildTag { display: inline-block; background: rgba(0,0,0,0.55); padding: 1px 8px; color: #9fb0c8 !important; }
+    .title80s, .subtitle { position: relative; }
+    .title80s::before { content: ''; position: absolute; inset: -4px -14px; background: radial-gradient(ellipse at center, rgba(5,3,13,0.7), rgba(5,3,13,0) 72%); z-index: -1; }
+  </style>
+</head><body>
+  <div id="gameWrap">
+    <canvas id="gameCanvas" width="960" height="520"></canvas>
+
+    <div id="hangarOverlay">
+      <div style="text-align:center;">
+        <div class="title80s">SPARE PARTS SMASH</div>
+        <div class="subtitle">4-PLAYER ARCADE MECH BRAWLER</div>
+        <div id="buildTag" style="font-size:10px; letter-spacing:2px; color:#6f7a8a; margin-top:2px;">BUILD 2026-12-20q</div>
+      </div>
+
+      <div class="squadGrid" id="squadGrid"></div>
+
+      <div id="leaderboardBox" style="background:rgba(13,11,26,0.9); border:1.5px solid #ffd740; padding:5px 16px; font-size:11px; color:#ffd740; letter-spacing:1px; text-align:center;">
+        TOP SCORES: NO RECORDS YET — DEPLOY TO SET ONE!
+      </div>
+
+      <div style="display:flex; gap:14px; align-items:center;">
+        <button id="deployBtn">DEPLOY SQUAD</button>
+        <button id="practiceBtn" class="cyberBtn" style="padding:10px 16px; font-size:13px; border-color:#00e676; color:#00e676;">PRACTICE</button>
+        <button id="fullscreenBtn" class="cyberBtn" style="padding:10px 14px; font-size:12px; border-color:#00e5ff; color:#00e5ff;">FULLSCREEN</button>
+        <button id="muteBtn" class="cyberBtn" style="padding:10px 14px; font-size:12px;">AUDIO: ON</button>
+      </div>
+
+      <div class="controlsHint">
+        XBOX: Move=Stick | Arm Atk=X | Kick=A | Grab/Slam/Revive=B | Arm Rip=pull AWAY + B | Leg Rip=push INTO + B | Jump/Throw=Y | Crouch=LB | Parts=L3 (then D-pad) | Dash=RB/RT | Overdrive=R3 | Moonwalk=BACK<br/>
+        KEYS: P1 (WASD + J=Atk, U=Kick, K=Grab, F=Parts, Space=Jump/Throw, C=Crouch, Shift=Dash) &nbsp;|&nbsp; P2 (Arrows + N/./M, Enter=Jump, Ctrl=Dash)
+      </div>
+    </div>
+  </div>
+  <script>
+    function toggleFull() {
+      const el = document.documentElement;
+      const isFull = document.fullscreenElement || document.webkitFullscreenElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (!isFull) {
+        if (!req) return fullTip();                       // iPhone: web pages can't go full screen - install it instead
+        // Browsers only allow full screen right after a key press, click or tap - controller buttons don't count.
+        // So when a controller asks, wait for the next touch / click / key and go full screen then.
+        const active = !navigator.userActivation || navigator.userActivation.isActive;
+        if (!active) return armFull();
+        try { const r = req.call(el); if (r && r.catch) r.catch(armFull); } catch (e) { armFull(); }
+      } else if (exit) { try { const r = exit.call(document); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+    }
+    let fullArmed = false;
+    function armFull() {
+      if (fullArmed) return;
+      fullArmed = true;
+      if (window.Game && window.Game.Fit) window.Game.Fit.toast('TAP THE SCREEN, CLICK OR PRESS ANY KEY TO GO FULL SCREEN', false, 6000);
+      const go = () => {
+        window.removeEventListener('pointerdown', go, true); window.removeEventListener('keydown', go, true);
+        fullArmed = false;
+        const el = document.documentElement, req = el.requestFullscreen || el.webkitRequestFullscreen;
+        if (req && !(document.fullscreenElement || document.webkitFullscreenElement)) { try { const r = req.call(el); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+      };
+      window.addEventListener('pointerdown', go, true); window.addEventListener('keydown', go, true);
+    }
+    function fullTip() {
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+      if (window.Game && window.Game.Fit) window.Game.Fit.toast(ios ? 'IPHONE: SHARE ▸ ADD TO HOME SCREEN, THEN OPEN IT FROM THERE FOR FULL SCREEN' : 'TIP: BROWSER MENU ▸ ADD TO HOME SCREEN / INSTALL FOR FULL SCREEN', false, 6000);
+    }
+    document.getElementById('fullscreenBtn').addEventListener('click', toggleFull);
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+      if (e.key.toLowerCase() === 'f' && window.Game && window.Game.mode === 'hangar') toggleFull();   // F is P1's PARTS key in a fight
+    });
+  </script>
+  <script>window.Game = {};</script>
+  <script src="music-songs.js?v=2026-12-18b"></script>
+  <script src="music.js?v=2026-12-18b"></script>
+  <script src="sound.js?v=2026-12-18b"></script>
+  <script src="parts-and-input.js?v=2026-12-20m"></script>
+  <script src="input.js?v=2026-12-20m"></script>
+  <script src="world-and-art.js?v=2026-12-20f"></script>
+  <script src="combat.js?v=2026-12-18b"></script>
+  <script src="game.js?v=2026-12-20o"></script>
+  <script src="scenery.js?v=2026-12-18b"></script>
+  <script src="props.js?v=2026-12-18b"></script>
+  <script src="items.js?v=2026-12-18b"></script>
+  <script src="levels.js?v=2026-12-20q"></script>
+  <script src="battle.js?v=2026-12-18b"></script>
+  <script src="battle-events.js?v=2026-12-18b"></script>
+  <script src="flight.js?v=2026-12-18e"></script>
+  <script src="bike-physics.js?v=2026-12-20a"></script>
+  <script src="trail.js?v=2026-12-20k"></script>
+  <script src="pits.js?v=2026-12-18b"></script>
+  <script src="skates.js?v=2026-12-18b"></script>
+  <script src="ridge.js?v=2026-12-18b"></script>
+  <script src="unstick.js?v=2026-12-20c"></script>
+  <script src="ripmoves.js?v=2026-12-20f"></script>
+  <script src="saw.js?v=2026-12-18b"></script>
+  <script src="records.js?v=2026-12-18b"></script>
+  <script src="movelist.js?v=2026-12-20p"></script>
+  <script src="specials.js?v=2026-12-18b"></script>
+  <script src="settings.js?v=2026-12-20h"></script>
+  <script src="cortex.js?v=2026-12-18b"></script>
+  <script src="ultimate.js?v=2026-12-20o"></script>
+  <script src="parts.js?v=2026-12-18b"></script>
+  <script src="journey.js?v=2026-12-18b"></script>
+  <script src="padsetup.js?v=2026-12-18b"></script>
+  <script src="padnav.js?v=2026-12-18j"></script>
+  <script src="fit.js?v=2026-12-18b"></script>
+  <script src="join.js?v=2026-12-18b"></script>
+  <script src="solo.js?v=2026-12-20g"></script>
+  <script src="levelselect.js?v=2026-12-20k"></script>
+  <script src="touch.js?v=2026-12-20p"></script>
+  <script src="passwords.js?v=2026-12-20i"></script>
+<script src="../fx.js?v=1"></script>
+</body>
+</html>

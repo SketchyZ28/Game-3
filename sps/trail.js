@@ -224,6 +224,10 @@ window.Game.Trail = (function () {
   for (let i = 0; i < 140; i++) midHills.push({ x: i * 170 + seeded(i + 40) * 80, h: 60 + seeded(i + 41) * 90, tree: seeded(i + 42) });
 
   function drawSky(t) {
+    // shader sky (sky.js) draws the gradient, Milky Way and stars behind the game; we keep the striped synthwave sun
+    const fx = window.SKYFX && SKYFX.on && SKYFX.ready;
+    if (fx) ctx.clearRect(0, 0, W, H);
+    else {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#120624'); g.addColorStop(0.45, '#3a0f4a'); g.addColorStop(0.72, '#a8326a'); g.addColorStop(0.9, '#ff7a45'); g.addColorStop(1, '#ffb347');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -231,6 +235,7 @@ window.Game.Trail = (function () {
     ctx.fillStyle = '#fff';
     for (let i = 0; i < 60; i++) { const sx = (seeded(i) * W * 1.3 - cam.x * 0.02) % W, sy = seeded(i + 99) * H * 0.4; ctx.globalAlpha = 0.25 + 0.5 * Math.abs(Math.sin(t * 0.02 + i)); ctx.fillRect((sx + W) % W, sy, 1.5, 1.5); }
     ctx.globalAlpha = 1;
+    }
     // striped sunset sun
     const sx = W * 0.62 - cam.x * 0.01 % 40, sy = H * 0.66, r = Math.min(W, H) * 0.2;
     const sg = ctx.createLinearGradient(0, sy - r, 0, sy + r); sg.addColorStop(0, '#ffe57f'); sg.addColorStop(1, '#ff4081');
@@ -927,10 +932,13 @@ window.Game.Trail = (function () {
 
   // ---------------- moon scenery ----------------
   function drawMoonSky(t) {
+    if (window.SKYFX && SKYFX.on && SKYFX.ready) ctx.clearRect(0, 0, W, H);   // shader sky behind; we keep the Earth
+    else {
     const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#01020a'); g.addColorStop(0.6, '#0a1030'); g.addColorStop(1, '#1c2a58');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     for (let i = 0; i < 130; i++) { const sx = ((seeded(i) * W * 1.6 - cam.x * 0.02 * (1 + i % 3)) % W + W) % W, sy = seeded(i + 77) * H * 0.75; ctx.globalAlpha = 0.35 + 0.6 * Math.abs(Math.sin(t * 0.015 + i * 1.7)); ctx.fillStyle = i % 9 ? '#fff' : '#80d8ff'; ctx.fillRect(sx, sy, i % 7 ? 1.4 : 2.4, i % 7 ? 1.4 : 2.4); }
     ctx.globalAlpha = 1;
+    }
     // the Earth hanging in the sky
     const ex = W * 0.8 - (cam.x * 0.008) % 60, ey = H * 0.2, er = 58;
     ctx.save(); ctx.beginPath(); ctx.arc(ex, ey, er, 0, 7); ctx.clip();
@@ -1407,5 +1415,7 @@ window.Game.Trail = (function () {
     if (active) draw(T);
   }
 
+  // which shader sky to draw behind the trail (sky.js), or none outside the trail
+  window.SKYFX_THEME = () => active ? (kind === 'moon' || kind === 'trial' ? 'moon' : 'synth') : null;
   return { startChase, startTrial, isChaseLevel, get boss() { return boss; }, _test: { track, TRACKS, WORLDS, createSim, cpuInput, world, useTrack: k => useTrack(k) }, isTrip, start, frame, get active() { return active; }, get riders() { return riders; }, finishNow: () => { riders.forEach(r => { if (!r.place) { r.place = order.length + 1; r.time = T; order.push(r); } }); finishRace(); } };
 })();

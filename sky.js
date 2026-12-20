@@ -46,6 +46,12 @@ vec4 milkyWay(vec2 q, float tilt, float y0) {   // rgb glow, a = how much it dar
   float lane = smoothstep(0.52, 0.72, fbm(vec2(q.x * 3.0, across * 9.0) + 5.0)) * exp(-pow(across * 5.0, 2.0));
   return vec4(c, lane);
 }
+vec3 shootingStar(vec2 p) {   // one streaks across every few seconds
+  float cyc = floor(t / 7.0), ph = fract(t / 7.0) * 7.0; if (ph >= 0.8) return vec3(0.0);
+  vec2 s0 = vec2(0.2 + h(vec2(cyc, 1.0)) * 0.6, 0.75 + h(vec2(cyc, 2.0)) * 0.2) * vec2(asp, 1.0), dir = normalize(vec2(1.0, -0.45));
+  vec2 hd = s0 + dir * ph * 0.5, rel = p - hd; float along = dot(rel, -dir), off = length(rel + dir * along);
+  return vec3(1.0, 0.95, 0.85) * exp(-off * 900.0) * (1.0 - smoothstep(0.0, 0.18, along)) * step(0.0, along) * (1.0 - ph / 0.8) * 1.6;
+}
 float milkyBand(vec2 q, float tilt, float y0) { float across = (q.y - y0 + (q.x - 0.9) * tilt); return exp(-pow(across * 3.2, 2.0)) + exp(-pow(across * 7.0, 2.0)) * 0.5; }
 vec3 sunGlow(vec2 uv, vec2 sp, vec3 col, float size, float glow) {
   float d = length((uv - sp) * vec2(asp, 1.0));
@@ -88,12 +94,18 @@ void main() {
     // a big bright star or two with a soft cross glint
     for (int k = 0; k < 3; k++) { vec2 sp2 = vec2(h(vec2(float(k), 3.1)) * asp, 0.45 + h(vec2(float(k), 7.7)) * 0.5); vec2 d = (p - sp2);
       col += vec3(0.9, 0.95, 1.0) * (exp(-length(d) * 140.0) * 2.0 + (exp(-abs(d.x) * 400.0) * exp(-abs(d.y) * 30.0) + exp(-abs(d.y) * 400.0) * exp(-abs(d.x) * 30.0)) * 0.5) * (0.75 + 0.25 * sin(t * 1.3 + float(k))); }
-    // the odd shooting star
-    float cyc = floor(t / 7.0), ph = fract(t / 7.0) * 7.0;
-    if (ph < 0.8) { vec2 s0 = vec2(0.2 + h(vec2(cyc, 1.0)) * 0.6, 0.75 + h(vec2(cyc, 2.0)) * 0.2) * vec2(asp, 1.0), dir = normalize(vec2(1.0, -0.45));
-      vec2 hd = s0 + dir * ph * 0.5, rel = p - hd; float along = dot(rel, -dir), off = length(rel + dir * along);
-      col += vec3(1.0, 0.95, 0.85) * exp(-off * 900.0) * (1.0 - smoothstep(0.0, 0.18, along)) * step(0.0, along) * (1.0 - ph / 0.8) * 1.6; }
+    col += shootingStar(p);
     col += sunGlow(uv, vec2(0.12, 0.9), vec3(1.0), 0.02, 0.35);
+  } else if (th == 6) {   // SPARE PARTS SMASH COASTAL TRAIL: synthwave dusk with the Milky Way overhead (the game keeps its striped sun)
+    float y = 1.0 - uv.y;   // 0 at the top
+    col = mix(vec3(0.07, 0.024, 0.14), vec3(0.23, 0.06, 0.29), smoothstep(0.0, 0.45, y));
+    col = mix(col, vec3(0.66, 0.2, 0.42), smoothstep(0.45, 0.72, y)); col = mix(col, vec3(1.0, 0.48, 0.27), smoothstep(0.72, 0.9, y)); col = mix(col, vec3(1.0, 0.7, 0.28), smoothstep(0.9, 1.0, y));
+    float dark = 1.0 - smoothstep(0.35, 0.7, y);
+    vec2 q = p + vec2(camx * 0.3, 0.0); vec4 mw = milkyWay(q, 0.35, 0.72);
+    col = col * (1.0 - mw.a * 0.6 * dark) + mw.rgb * dark * 0.95;
+    col += starField(q, milkyBand(q, 0.35, 0.72) * 0.06, dark);
+    col += shootingStar(p) * dark;
+    col += vec3(1.0, 0.6, 0.35) * exp(-length((uv - vec2(0.62, 0.34)) * vec2(asp, 1.0)) * 3.0) * 0.25;   // the sun's warm haze
   } else if (th == 2) {   // SUNSET COAST: layered purple -> orange -> pink, glowing cloud bellies, first stars
     vec2 sp = vec2(0.5, 0.42);
     col = mix(vec3(1.0, 0.55, 0.25), vec3(0.95, 0.35, 0.45), smoothstep(0.35, 0.6, uv.y));
@@ -143,7 +155,7 @@ void main() {
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
   const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th']) U[k] = gl.getUniformLocation(prog, k);
-  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5 };
+  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5, synth: 6 };
 
   // button
   const b = document.createElement('button');
@@ -159,14 +171,19 @@ void main() {
   function frame(now) {
     requestAnimationFrame(frame);
     frames++; if (now - fpsT > 500) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; label(); }
-    if (!game) { game = document.getElementById('c') || document.querySelector('canvas'); if (game) { game.style.zIndex = '1'; game.before(sky); } }
+    if (!game) { game = document.getElementById('c') || document.getElementById('gameCanvas') || document.querySelector('canvas');
+      if (game) { if (getComputedStyle(game).position === 'static') game.style.position = 'relative'; game.style.zIndex = '1'; game.before(sky); } }
     if (!game) return;
-    sky.style.display = SKYFX.on ? 'block' : 'none'; if (!SKYFX.on) return;
+    // which sky: the game can say (Spare Parts Smash: only during the trail), else Throttle Bots' current world
+    let name = null; try { name = window.SKYFX_THEME ? window.SKYFX_THEME() : trackDef.theme; } catch (e) {}
+    const show = SKYFX.on && name != null;
+    sky.style.display = show ? 'block' : 'none'; if (!show) return;
+    SKYFX.ready = true;
     const r = game.getBoundingClientRect(), w = Math.max(2, Math.round(r.width * 0.5)), hh = Math.max(2, Math.round(r.height * 0.5));   // half resolution: soft clouds don't need sharp pixels
     if (sky.width !== w || sky.height !== hh) { sky.width = w; sky.height = hh; }
     Object.assign(sky.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     gl.viewport(0, 0, w, hh);
-    let th = 0, cx = 0; try { th = THEME_ID[trackDef.theme] ?? 0; cx = cam.x * 0.00004; } catch (e) {}
+    let th = THEME_ID[name] ?? 0, cx = 0; try { cx = cam.x * 0.00004; } catch (e) {}
     gl.uniform1f(U.t, now / 1000); gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

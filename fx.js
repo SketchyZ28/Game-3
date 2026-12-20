@@ -6,7 +6,7 @@
 //   F = show/hide the FX panel · hold C (or the COMPARE button) = see the original
 // =========================================================
 (function () {
-  const KEY = 'fxlab_' + location.pathname.split('/').filter(Boolean).slice(-1)[0];
+  const KEY = 'fxlab2_' + location.pathname.split('/').filter(Boolean).slice(-1)[0];   // (v2: glow levels; starts fresh at SOFT)
   const def = { on: true, glow: 1, grade: 0, vig: 1, water: 1, rays: 1, lens: 0, half: 0 };
   let O = Object.assign({}, def); try { Object.assign(O, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(O)); } catch (e) {} };
@@ -49,8 +49,9 @@ void main(){
     vec3 g = vec3(0.0); float wsum = 0.0;
     for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; vec2 dir = vec2(cos(a), sin(a));
       for (int k = 1; k <= 2; k++) { vec3 s = tex(u + dir * px * (5.0 * float(k) + 2.0)); float mx = max(s.r, max(s.g, s.b)), sat = mx - min(s.r, min(s.g, s.b));
-        float b = max(0.0, mx - 0.6) * smoothstep(0.25, 0.6, sat); g += s * b; wsum += 1.0; } }   // saturated brights only: neon, fire, sparks (not white sky)
-    c += g / wsum * 3.2;
+        float warm = smoothstep(0.1, 0.45, min(s.r, s.g) - s.b);   // yellows and oranges glow much less: they're bright already
+        float b = max(0.0, mx - 0.6) * smoothstep(0.25, 0.6, sat) * (1.0 - 0.75 * warm); g += s * b; wsum += 1.0; } }   // saturated brights only: neon, fire, sparks (not white sky)
+    c += g / wsum * (uGlow > 1.5 ? 2.4 : 1.15);
   }
   // SUN RAYS: light streaming from the sun across the bright sky
   if (uRays > 0.5) {
@@ -102,7 +103,7 @@ void main(){
     btn.textContent = 'FX ' + (O.on ? 'ON' : 'OFF') + ' · ' + fps + ' fps';
     panel.innerHTML = '<div class="h">SHADER LAB · ' + fps + ' fps</div>';
     row('ALL EFFECTS: ' + (O.on ? 'ON' : 'OFF'), O.on, () => O.on = !O.on);
-    row('GLOW', O.glow, () => O.glow ^= 1);
+    row('GLOW: ' + ['OFF', 'SOFT', 'STRONG'][O.glow | 0], O.glow, () => O.glow = ((O.glow | 0) + 1) % 3);
     row('COLOUR: ' + GRADES[O.grade] + (O.grade === 0 ? ' (' + (theme() || 'vivid') + ')' : ''), O.grade !== 5, () => O.grade = (O.grade + 1) % GRADES.length);
     row('VIGNETTE', O.vig, () => O.vig ^= 1);
     row('WATER SHIMMER', O.water, () => O.water ^= 1);

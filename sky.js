@@ -26,6 +26,27 @@ vec3 clouds(vec2 p, vec2 sunDir, float cover, float sharp) {
   float lit = clamp(0.5 + (d - d2) * 7.0, 0.0, 1.0);
   return vec3(c, lit, d);   // coverage, how sun-lit, thickness
 }
+vec3 starField(vec2 q, float extra, float bright) {   // round twinkling stars (three layers); extra = how much denser
+  vec3 c = vec3(0.0);
+  for (int L = 0; L < 3; L++) {
+    float sc = 60.0 + float(L) * 70.0; vec2 g = floor(q * sc), f = fract(q * sc) - 0.5;
+    float hs = h(g + float(L) * 17.0), on = step(0.968 - extra, hs);
+    float tw = 0.6 + 0.4 * sin(t * (1.5 + hs * 4.0) + hs * 40.0);
+    vec3 sc2 = hs > 0.995 ? vec3(0.7, 0.8, 1.0) : (hs > 0.99 ? vec3(1.0, 0.8, 0.6) : vec3(1.0, 0.96, 0.9));
+    c += sc2 * on * (1.0 - smoothstep(0.0, 0.18, length(f))) * tw * (1.0 - float(L) * 0.25);
+  }
+  return c * bright;
+}
+vec4 milkyWay(vec2 q, float tilt, float y0) {   // rgb glow, a = how much it darkens (dust lanes); also returns band in the alpha slot via milkyBand
+  float across = (q.y - y0 + (q.x - 0.9) * tilt), band = exp(-pow(across * 3.2, 2.0)), core = exp(-pow(across * 7.0, 2.0));
+  float dust = fbm(q * 4.0 + vec2(0.0, 3.0)), fine = fbm(q * 13.0), grain = fbm(q * 34.0);
+  vec3 c = vec3(0.38, 0.36, 0.6) * band * (0.35 + dust * 0.9) * 0.6 + vec3(0.95, 0.82, 0.6) * core * (0.25 + fine * 0.8) * 0.55
+         + vec3(0.8, 0.8, 1.0) * band * smoothstep(0.55, 0.85, grain) * 0.25
+         + vec3(0.85, 0.3, 0.55) * band * smoothstep(0.58, 0.8, fbm(q * 2.2 + 11.0)) * 0.35 + vec3(0.2, 0.7, 0.75) * band * smoothstep(0.6, 0.82, fbm(q * 2.6 + 23.0)) * 0.25;
+  float lane = smoothstep(0.52, 0.72, fbm(vec2(q.x * 3.0, across * 9.0) + 5.0)) * exp(-pow(across * 5.0, 2.0));
+  return vec4(c, lane);
+}
+float milkyBand(vec2 q, float tilt, float y0) { float across = (q.y - y0 + (q.x - 0.9) * tilt); return exp(-pow(across * 3.2, 2.0)) + exp(-pow(across * 7.0, 2.0)) * 0.5; }
 vec3 sunGlow(vec2 uv, vec2 sp, vec3 col, float size, float glow) {
   float d = length((uv - sp) * vec2(asp, 1.0));
   return col * ((1.0 - smoothstep(size * 0.8, size, d)) + glow * exp(-d * 6.0) + glow * 0.5 * exp(-d * 1.6));
@@ -81,7 +102,11 @@ void main() {
     vec3 cl = clouds(vec2(p.x * 1.3 + drift, p.y * 4.0), normalize(sp - uv), 0.52, 0.18);
     vec3 ccol = mix(vec3(0.35, 0.15, 0.35), vec3(1.0, 0.55, 0.45), cl.y) * mix(1.0, 0.7, uv.y);
     col = mix(col, ccol, cl.x * smoothstep(0.3, 0.55, uv.y) * 0.9);
-    vec2 g = floor(p * 90.0); float hs = h(g); col += vec3(1.0) * step(0.985, hs) * smoothstep(0.7, 1.0, uv.y) * (0.5 + 0.5 * sin(t * 2.0 + hs * 30.0)) * 0.8;
+    // dusk: the Milky Way and the stars come out up top, fading in as the sky darkens
+    float dusk = smoothstep(0.55, 0.95, uv.y);
+    vec2 q = p + vec2(camx * 0.3, 0.0); vec4 mw = milkyWay(q, -0.5, 0.86);
+    col = col * (1.0 - mw.a * 0.5 * dusk) + mw.rgb * dusk * 0.75;
+    col += starField(q, milkyBand(q, -0.5, 0.86) * 0.05, dusk * 0.9);
   } else if (th == 3) {   // BALTIMORE: heavy overcast rolling over, one bright break with light pouring through
     vec2 sp = vec2(0.3, 0.88);
     col = mix(vec3(0.78, 0.8, 0.82), vec3(0.6, 0.63, 0.68), smoothstep(0.3, 1.0, uv.y));

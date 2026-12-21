@@ -68,7 +68,7 @@ void main() {
   vec2 p = vec2(uv.x * asp, uv.y);            // aspect-correct
   float drift = t * 0.012 + camx;
   vec3 col;
-  if (th == 4) {   // MOON: black sky, a deep twinkling star field, and the Milky Way blazing across it
+  if (th == 4 || th == 12) {   // MOON (12 = SNOW NIGHT: the same sky over the mountains, with the aurora): black sky, a deep twinkling star field, and the Milky Way blazing across it
     col = mix(vec3(0.05, 0.065, 0.13), vec3(0.006, 0.008, 0.03), smoothstep(0.0, 0.8, uv.y));
     vec2 q = p + vec2(camx * 0.3, 0.0);
     float across = (q.y - 0.56 + (q.x - 0.9) * 0.35);              // distance across the band
@@ -96,7 +96,18 @@ void main() {
     for (int k = 0; k < 3; k++) { vec2 sp2 = vec2(h(vec2(float(k), 3.1)) * asp, 0.45 + h(vec2(float(k), 7.7)) * 0.5); vec2 d = (p - sp2);
       col += vec3(0.9, 0.95, 1.0) * (exp(-length(d) * 140.0) * 2.0 + (exp(-abs(d.x) * 400.0) * exp(-abs(d.y) * 30.0) + exp(-abs(d.y) * 400.0) * exp(-abs(d.x) * 30.0)) * 0.5) * (0.75 + 0.25 * sin(t * 1.3 + float(k))); }
     col += shootingStar(p);
-    col += sunGlow(uv, vec2(0.12, 0.9), vec3(1.0), 0.02, 0.35);
+    if (th == 4) col += sunGlow(uv, vec2(0.12, 0.9), vec3(1.0), 0.02, 0.35);
+    if (th == 12) {   // the northern lights: curtains with a bright lower hem, fading upward, rays rippling along them
+      float ax = p.x + camx * 0.6;
+      for (int k = 0; k < 3; k++) {
+        float fk = float(k), base = 0.5 + fk * 0.08 + 0.07 * sin(ax * 1.2 + t * 0.06 + fk * 2.1) + 0.03 * sin(ax * 3.3 - t * 0.1 + fk);
+        float d = uv.y - base, hang = smoothstep(-0.018, 0.0, d) * exp(-max(d, 0.0) * (6.0 + fk * 2.0));
+        float ray = 0.45 + 0.55 * n(vec2(ax * 16.0 + fk * 7.0, t * 0.2)), shimmer = 0.75 + 0.25 * sin(t * 0.7 + ax * 4.0 + fk);
+        vec3 ac = k == 1 ? vec3(0.6, 0.35, 1.0) : (k == 2 ? vec3(0.25, 0.85, 1.0) : vec3(0.25, 1.0, 0.55));
+        col += ac * hang * ray * shimmer * (k == 0 ? 0.42 : 0.26);
+      }
+      col += vec3(0.04, 0.16, 0.14) * pow(1.0 - uv.y, 2.0) * 0.7;   // a green glow along the snowy horizon
+    }
     col += glow * pow(1.0 - uv.y, 2.2) * 0.9;   // a stage's own coloured haze rising from the horizon (Spare Parts Smash)
   } else if (th == 6) {   // SPARE PARTS SMASH COASTAL TRAIL: synthwave dusk with the Milky Way overhead (the game keeps its striped sun)
     float y = 1.0 - uv.y;   // 0 at the top
@@ -193,7 +204,7 @@ void main() {
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
   const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th', 'glow', 'fl', 'bx']) U[k] = gl.getUniformLocation(prog, k);
-  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5, synth: 6, morning: 7, rain: 8, golden: 9, storm: 10, afterrain: 11 };
+  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5, synth: 6, snownight: 12, morning: 7, rain: 8, golden: 9, storm: 10, afterrain: 11 };
 
   // button
   const b = document.createElement('button');

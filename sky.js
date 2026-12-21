@@ -15,7 +15,7 @@
   const VS = 'attribute vec2 p; varying vec2 v; void main(){ v = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }';
   const FS = `
 precision highp float;
-varying vec2 v; uniform float t, asp, camx, camy; uniform int th; uniform vec3 glow;
+varying vec2 v; uniform float t, asp, camx, camy; uniform int th; uniform vec3 glow; uniform float fl, bx;
 // random from a position, with no sin(): phone GPUs lose precision on sin() of big numbers, which turned the clouds into blocks
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
@@ -108,7 +108,37 @@ void main() {
     col += starField(q, milkyBand(q, 0.35, 0.72) * 0.06, dark);
     col += shootingStar(p) * dark;
     col += vec3(1.0, 0.6, 0.35) * exp(-length((uv - vec2(0.62, 0.34)) * vec2(asp, 1.0)) * 3.0) * 0.25;   // the sun's warm haze
-  } else if (th == 2) {   // SUNSET COAST: layered purple -> orange -> pink, glowing cloud bellies, first stars
+  } else if (th == 7) {   // MORNING: soft peach dawn low on the left, thin pink clouds, mist down low
+    vec2 sp = vec2(0.26, 0.7);
+    col = mix(vec3(1.0, 0.78, 0.6), vec3(0.66, 0.77, 0.92), smoothstep(0.45, 0.95, uv.y)); col = mix(col, vec3(0.36, 0.6, 0.9), smoothstep(0.7, 1.0, uv.y));
+    col += sunGlow(uv, sp, vec3(1.0, 0.86, 0.62), 0.05, 0.75);
+    vec3 cl = clouds(vec2(p.x * 1.0 + drift, p.y * 5.0), normalize(sp - uv), 0.58, 0.22);
+    col = mix(col, mix(vec3(0.86, 0.78, 0.86), vec3(1.0, 0.93, 0.86), cl.y), cl.x * 0.7 * smoothstep(0.4, 0.75, uv.y));
+    col += vec3(1.0, 0.92, 0.8) * rays(uv, sp, 1.0 - cl.x) * 0.1;
+    col = mix(col, vec3(1.0, 0.96, 0.92), (1.0 - smoothstep(0.0, 0.35, uv.y)) * 0.45);
+  } else if (th == 8 || th == 10) {   // RAIN (grey, soft veils of rain) / STORM (dark, heavy, lightning lighting the clouds up)
+    bool st = th == 10;
+    col = st ? mix(vec3(0.3, 0.32, 0.38), vec3(0.12, 0.13, 0.17), smoothstep(0.1, 1.0, uv.y)) : mix(vec3(0.64, 0.67, 0.71), vec3(0.43, 0.47, 0.53), smoothstep(0.2, 1.0, uv.y));
+    vec3 cl = clouds(vec2(p.x * 1.05 + drift * (st ? 2.2 : 1.4), p.y * 2.4 + t * 0.004), vec2(0.0, -1.0), st ? 0.27 : 0.3, 0.33);
+    vec3 ccol = st ? mix(vec3(0.08, 0.09, 0.12), vec3(0.3, 0.32, 0.39), cl.y) : mix(vec3(0.34, 0.37, 0.42), vec3(0.62, 0.65, 0.69), cl.y);
+    col = mix(col, ccol * mix(1.0, 0.78, smoothstep(0.5, 0.85, cl.z)), cl.x);
+    float veil = n(vec2(p.x * 3.0 + drift * 3.0, 0.5));   // distant curtains of rain hanging under the clouds
+    col = mix(col, st ? vec3(0.2, 0.22, 0.27) : vec3(0.52, 0.55, 0.6), smoothstep(0.5, 0.8, veil) * (1.0 - uv.y) * 0.45);
+    float streak = smoothstep(0.78, 1.0, n(vec2((p.x + p.y * 0.25) * 90.0, p.y * 3.0 + t * 7.0)));
+    col = mix(col, vec3(0.75, 0.78, 0.84), streak * (st ? 0.2 : 0.14));
+    if (st && fl > 0.0) {
+      col += fl * vec3(0.55, 0.6, 0.78) * (0.35 + cl.y) * exp(-abs(p.x - bx * asp) * 1.6);   // the clouds light up around the strike
+      float off = (n(vec2(uv.y * 11.0, bx * 50.0)) - 0.5) * 0.12 + (n(vec2(uv.y * 43.0, bx * 9.0)) - 0.5) * 0.03, d = abs(p.x - bx * asp - off);
+      col += vec3(0.92, 0.94, 1.0) * (exp(-d * 420.0) * 1.6 + exp(-d * 45.0) * 0.25) * smoothstep(0.15, 0.3, uv.y) * smoothstep(0.55, 0.9, fl);
+    }
+  } else if (th == 9) {   // GOLDEN HOUR: low warm sun on the right, clouds edged in gold, long shafts of light
+    vec2 sp = vec2(0.8, 0.36);
+    col = mix(vec3(1.0, 0.76, 0.46), vec3(0.46, 0.6, 0.85), smoothstep(0.15, 0.9, uv.y));
+    col += sunGlow(uv, sp, vec3(1.0, 0.82, 0.5), 0.05, 0.7);
+    vec3 cl = clouds(vec2(p.x * 1.2 + drift, p.y * 3.2), normalize(sp - uv), 0.52, 0.16);
+    col = mix(col, mix(vec3(0.56, 0.45, 0.55), vec3(1.0, 0.78, 0.5), cl.y), cl.x * smoothstep(0.35, 0.6, uv.y) * 0.95);
+    col += vec3(1.0, 0.8, 0.5) * rays(uv, sp, 1.0 - cl.x) * 0.2;
+  } else if (th == 2 || th == 11) {   // SUNSET COAST (11 = after the rain: the same sunset with a rainbow): layered purple -> orange -> pink, glowing cloud bellies, first stars
     vec2 sp = vec2(0.5, 0.42);
     col = mix(vec3(1.0, 0.55, 0.25), vec3(0.95, 0.35, 0.45), smoothstep(0.35, 0.6, uv.y));
     col = mix(col, vec3(0.22, 0.1, 0.38), smoothstep(0.55, 1.0, uv.y));
@@ -121,6 +151,12 @@ void main() {
     vec2 q = p + vec2(camx * 0.3, 0.0); vec4 mw = milkyWay(q, -0.5, 0.86);
     col = col * (1.0 - mw.a * 0.5 * dusk) + mw.rgb * dusk * 0.75;
     col += starField(q, milkyBand(q, -0.5, 0.86) * 0.05, dusk * 0.9);
+    if (th == 11) {   // a rainbow arching up on the left
+      float r = length((uv - vec2(0.32, 0.1)) * vec2(asp, 1.0)), x = clamp((r - 0.62) / 0.1, 0.0, 1.0);
+      vec3 rb = clamp(abs(fract(x * 0.8 + vec3(0.0, 0.66, 0.33)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+      col += rb * sin(x * 3.1416) * step(0.0, r - 0.62) * step(r - 0.72, 0.0) * 0.6 * smoothstep(0.3, 0.5, uv.y);
+      col = mix(col, col * 1.06 + vec3(0.03), (1.0 - smoothstep(0.55, 0.62, r)) * 0.6 * smoothstep(0.3, 0.5, uv.y));   // a little brighter inside the bow
+    }
   } else if (th == 3) {   // BALTIMORE: heavy overcast rolling over, one bright break with light pouring through
     vec2 sp = vec2(0.3, 0.88);
     col = mix(vec3(0.78, 0.8, 0.82), vec3(0.6, 0.63, 0.68), smoothstep(0.3, 1.0, uv.y));
@@ -156,8 +192,8 @@ void main() {
   const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
-  const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th', 'glow']) U[k] = gl.getUniformLocation(prog, k);
-  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5, synth: 6 };
+  const U = {}; for (const k of ['t', 'asp', 'camx', 'camy', 'th', 'glow', 'fl', 'bx']) U[k] = gl.getUniformLocation(prog, k);
+  const THEME_ID = { tropic: 0, cliffs: 1, sunset: 2, city: 3, moon: 4, snow: 5, synth: 6, morning: 7, rain: 8, golden: 9, storm: 10, afterrain: 11 };
 
   // button
   const b = document.createElement('button');
@@ -188,7 +224,7 @@ void main() {
     Object.assign(sky.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     gl.viewport(0, 0, w, hh);
     let th = THEME_ID[name] ?? 0, cx = 0; try { cx = (window.SKYFX_CAMX ? SKYFX_CAMX() : cam.x) * 0.00004; } catch (e) {}
-    gl.uniform1f(U.t, (now / 1000) % 3000); /* keep the clock small too: big numbers lose precision on phones */ gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th); gl.uniform3f(U.glow, glow[0], glow[1], glow[2]);
+    gl.uniform1f(U.t, (now / 1000) % 3000); /* keep the clock small too: big numbers lose precision on phones */ gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th); gl.uniform3f(U.glow, glow[0], glow[1], glow[2]); const fx = window.SKYFX_FLASH || [0, 0.5]; gl.uniform1f(U.fl, fx[0]); gl.uniform1f(U.bx, fx[1]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   requestAnimationFrame(frame);

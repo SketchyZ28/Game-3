@@ -16,7 +16,8 @@
   const FS = `
 precision highp float;
 varying vec2 v; uniform float t, asp, camx, camy; uniform int th; uniform vec3 glow;
-float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// random from a position, with no sin(): phone GPUs lose precision on sin() of big numbers, which turned the clouds into blocks
+float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
 float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * n(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
 // a cloud deck: density at p, plus how lit it is from the sun direction
@@ -187,7 +188,7 @@ void main() {
     Object.assign(sky.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     gl.viewport(0, 0, w, hh);
     let th = THEME_ID[name] ?? 0, cx = 0; try { cx = (window.SKYFX_CAMX ? SKYFX_CAMX() : cam.x) * 0.00004; } catch (e) {}
-    gl.uniform1f(U.t, now / 1000); gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th); gl.uniform3f(U.glow, glow[0], glow[1], glow[2]);
+    gl.uniform1f(U.t, (now / 1000) % 3000); /* keep the clock small too: big numbers lose precision on phones */ gl.uniform1f(U.asp, r.width / r.height); gl.uniform1f(U.camx, cx); gl.uniform1f(U.camy, 0); gl.uniform1i(U.th, th); gl.uniform3f(U.glow, glow[0], glow[1], glow[2]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   requestAnimationFrame(frame);

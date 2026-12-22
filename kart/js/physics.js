@@ -91,9 +91,11 @@
     camberGainF: -0.55, camberGainR: -0.35,    // rad per m of bump (more negative as the spring compresses)
     camberThrust: 0.55,                        // sideways push per rad of lean, x load
     // tyres
-    muF: 1.16, muR: 1.26,                      // peak grip front / rear (rears are wider)
+    muF: 1.16, muR: 1.18,                      // peak grip front / rear (rears are wider)
     slipPeak: 0.11, alphaPeak: 0.13,           // long. slip ratio / tan(slip angle) at the peak
-    shapeC: 1.35,                              // falloff past the peak (1.35: slides at ~85% of peak)
+    shapeC: 1.35,                              // (legacy) curve shape; slideGrip below sets it
+    slideGrip: 0.85,                           // dynamic friction: grip while sliding as a share of the peak (static) grip
+    alphaPeakF: 0.13, alphaPeakR: 0.145,       // tan(slip angle) at the peak, per axle (0.13 = 7.4 deg, AC Camaro ~0.19 = 11 deg)
     loadSens: 0.10, fz0: 3000,
     relaxX: 0.22, relaxY: 0.36,                // relaxation lengths, m
     pneuTrail: 0.035,                          // pneumatic trail at small slip, m
@@ -123,7 +125,9 @@
     taLen: 1.20,                               // torque arm length, axle to front mount, m
     lcaAngR: 0.03,                             // rear lower control arm angle, rad (+ = front end higher)
     rollSteerR: 0.05,                          // rad of axle steer per rad of axle roll (+ = roll understeer)
-    // drivetrain (rear-wheel drive, welded diff)
+    // differential: 'welded' | 'lsd' (clutch type, like AC: lock = preload + power/coast x input torque) | 'open'
+    diff: 'lsd', diffPower: 0.65, diffCoast: 0.45, diffPreload: 60,
+    // drivetrain (rear-wheel drive)
     torque: [[800, 230], [1500, 300], [2500, 370], [3500, 410], [4500, 430], [5500, 420], [6500, 390], [7300, 340], [7600, 0]],
     idle: 900, redline: 7300, launchRpm: 3200,
     gears: [3.10, 2.20, 1.65, 1.30, 1.04], reverse: 3.0, final: 4.10, eff: 0.88,
@@ -143,10 +147,13 @@
     spinStart: 0.30,                           // rad: where the spin catch starts (up to ~1.57 = 90 deg for backies)
     assistLead: 0.34,                          // s: how far ahead the counter-steer assist looks
     airLean: 5500,                             // N m of lean torque in the air (stick up/down or W/S)
-    airAssist: 0.8,                            // pad/phone: self-righting in the air (0 = off)
+    airAssist: 0.8,                            // pad/phone: self-righting + yaw hold in the air (0 = off)
+    tricks: true,                              // in the air: a fresh e-brake / trick press spins a 360; land it straight = boost
+    trickTime: 0.8,                            // s for one 360
     swingAssist: 0.5,                          // pad/phone: pulls the car back around out of a backie (0 = off)
     padSteerRate: 3.2,                         // pad/phone: road-wheel rad/s at a standstill, slower at speed
-    speedSens: 20,                             // pad/phone: steering lock shrinks with speed (m/s where it's ~halved)
+    speedSens: 0,                              // pad/phone: old speed-based lock cut (m/s where it's ~halved), 0 = off
+    padLockSlip: 1.15,                         // pad/phone: in grip driving, don't steer past this x the front tyres' peak slip angle (0 = off). Lets go when drifting.
     slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
   };
 
@@ -393,8 +400,9 @@
       let fs = w.springF + (w.front ? arb[0] : arb[1]) * sideK + w.V;
       fs = Math.max(0, fs);
       const n = w.n;
-      const Fz = Math.max(0, fs * Math.max(0.2, V.dot(up, n)));
-      w.Fz = Fz;
+      const FzS = Math.max(0, fs * Math.max(0.2, V.dot(up, n)));
+      w.Fz = FzS;
+      const Fz = Math.min(FzS, 3.5 * w.staticLoad);                 // tyre forces saturate in a hard impact (the spring still takes it all)
       // suspension force along the strut, applied at the contact patch
       addForce(V.mul(up, fs), w.cpW);
       // wheel axes on the ground plane
@@ -407,16 +415,17 @@
       // relaxation-length slip states
       const ax = Math.abs(vx);
       const sv = w.omega * w.r - vx;                               // slip velocity (long.)
-      w.kappa += dt * ((sv - ax * w.kappa) / P.relaxX);
-      w.kappa = clamp(w.kappa, -6, 6);
-      w.tanA += dt * ((vy - ax * w.tanA) / P.relaxY);
-      w.tanA = clamp(w.tanA, -6, 6);
+      // relaxation: exact exponential update (unconditionally stable at any speed / step size)
+      const relax = (st, src, len) => { const a = ax / len, b = src / len; if (a < 1e-4) return st + dt * b; const e = Math.exp(-a * dt); return st * e + (b / a) * (1 - e); };
+      w.kappa = clamp(relax(w.kappa, sv, P.relaxX), -6, 6);
+      w.tanA = clamp(relax(w.tanA, vy, P.relaxY), -6, 6);
       // combined slip
       w.tGrip = P.thermal ? lut(P.tempCurve, w.tS) : 1;
       const mu0 = (w.front ? P.muF : P.muR) * w.mu * w.tGrip * (1 - P.loadSens * (Fz / P.fz0 - 1));
-      const sx = w.kappa / P.slipPeak, sy = (w.tanA + 0.015 * vy) / P.alphaPeak;
+      const aPk = w.front ? P.alphaPeakF : P.alphaPeakR;
+      const sx = w.kappa / P.slipPeak, sy = (w.tanA + 0.015 * vy) / aPk;
       const rho = Math.hypot(sx, sy);
-      const C = P.shapeC, B = Math.tan(Math.PI / (2 * C));
+      const C = P.slideGrip != null ? 2 - 2 / Math.PI * Math.asin(clamp(P.slideGrip, 0.3, 0.999)) : P.shapeC, B = Math.tan(Math.PI / (2 * C));
       const g = rho > 1e-6 ? Math.sin(C * Math.atan(B * rho)) / rho : B * C;
       // lean of the tyre on the ground (+ = top leaning to the car's left), ground-relative so body roll counts
       const lean = V.dot(this.dirWorld(w.wuB), sg);
@@ -440,7 +449,7 @@
       w.fxB = V.dot(Ft, fwd); w.fyB = V.dot(Ft, left);
       addForce(Ft, w.cpW);
       // aligning moment (pneumatic trail shrinks as the tyre slides)
-      const tp = P.pneuTrail * Math.max(0, 1 - Math.abs(Math.atan(w.tanA)) / (2.2 * Math.atan(P.alphaPeak)));
+      const tp = P.pneuTrail * Math.max(0, 1 - Math.abs(Math.atan(w.tanA)) / (2.2 * Math.atan(aPk)));
       const Mz = -tp * fy;                                         // about the ground normal
       T = V.add(T, V.mul(n, Mz));
       // ---- torque about the kingpin (steering feel, jacking self-centre, self-steer) ----
@@ -459,7 +468,7 @@
     }
 
     // ---------------- drivetrain ----------------
-    const thr = clamp(inp.throttle || 0, 0, 1), brk = clamp(inp.brake || 0, 0, 1), hb = clamp(inp.handbrake || 0, 0, 1);
+    const thr = clamp(inp.throttle || 0, 0, 1), brk = clamp(inp.brake || 0, 0, 1), hb = (P.tricks && airborne === 4) ? 0 : clamp(inp.handbrake || 0, 0, 1);
     const RL = this.W[2], RR = this.W[3];
     // reverse: hold brake when (almost) stopped -> reverse gear, throttle pulls you back out
     if (inp.reverse != null) this.wantRev = inp.reverse;
@@ -479,7 +488,11 @@
       rpm = Math.max(rpmW, target);
     }
     if (!this.clutchIn) this.rpm += (rpm - this.rpm) * Math.min(1, dt * 18);   // clutch in: the engine revs freely (below)
-    if (this.rpm > P.redline) throttle *= Math.max(0, 1 - (this.rpm - P.redline) / 150);
+    this.rpm = Math.min(this.rpm, P.redline + 150);
+    // rev limiter: hard fuel cut with a little bounce, watching the real (wheel-side) revs too, not just the smoothed gauge
+    const rpmTop = Math.max(this.rpm, this.clutchIn ? 0 : rpmW);
+    if (rpmTop > P.redline + 60) this.limiter = true; else if (rpmTop < P.redline - 160) this.limiter = false;
+    if (this.limiter) throttle = 0;
     const tEng = engineTorque(P, this.rpm) * throttle - (throttle < 0.05 && rpmW > P.idle * 1.3 ? P.engBrake : 0);
     drive = tEng * ratio * P.eff;                                 // axle torque (signed by gear)
     // clutch: pedal / button, or the e-brake (hydro e-brake style). In = no drive and no engine braking,
@@ -497,10 +510,18 @@
       if (clutchPedal > 0.05) drive *= 1 - clutchPedal;              // half clutch: partial drive
     }
     const sLim = inp.steerMode === 'wheel' ? 0 : (inp.slipLimit != null ? inp.slipLimit : P.slipLimit);
+    // traction control (pad/phone): wheelspin allowed grows with speed and with the slide angle, so a drift
+    // keeps enough spin to point the rear tyres' force forward and still gain speed. Smoothed so it can't chatter.
+    let tcWant = 1;
     if (sLim > 0 && drive * Math.sign(ratio) > 0) {
-      const over = Math.abs(axleOmega) * RL.r - Math.abs(vFwd) - sLim;
-      if (over > 0) drive *= Math.max(0.15, 1 - over / 3);
+      // straight: hold near the peak slip ratio (best drive AND side grip). Past ~7 deg of slide, allow drift spin.
+      const slideS = clamp(Math.abs(Math.sin(this.slipAngle || 0)) - 0.12, 0, 0.65);
+      const allowed = 0.9 + (0.10 + 0.012 * sLim) * Math.abs(vFwd) + 2.2 * spd * slideS;
+      const over = Math.abs(axleOmega) * RL.r - Math.abs(vFwd) - allowed;
+      if (over > 0) tcWant = Math.max(0.2, 1 - over / (0.6 * allowed + 1.5));
     }
+    this.tc = (this.tc == null ? 1 : this.tc) + (tcWant - (this.tc == null ? 1 : this.tc)) * Math.min(1, dt * 30);
+    drive *= this.tc;
     // boost (arcade mini-turbo): extra shove forward
     if (this.boostT > 0) { this.boostT -= dt; addForce(V.mul(fwd, this.boostPower), this.x); }
     // automatic gearbox
@@ -510,26 +531,47 @@
       else {
         const wheelSlip = Math.abs(axleOmega * RL.r - vFwd);
         this.limT = this.rpm > P.redline - 80 ? (this.limT || 0) + dt : 0;
-        if (rpmW > P.upRpm && this.gear < P.gears.length && (wheelSlip < 6 || this.limT > 0.35)) { this.gear++; this.shiftT = P.shiftTime; this.limT = 0; }
+        const drifting = Math.abs(this.slipAngle || 0) > 0.26 && spd > 6;   // hold the gear mid-drift (keeps the torque), unless bouncing the limiter
+        if (rpmW > P.upRpm && this.gear < P.gears.length && ((wheelSlip < 6 && !drifting) || this.limT > 0.2)) { this.gear++; this.shiftT = P.shiftTime; this.limT = 0; }
         else if (rpmW < P.downRpm && this.gear > 1) { const dnRpm = rpmW * P.gears[this.gear - 2] / P.gears[this.gear - 1]; if (dnRpm < P.upRpm - 600) { this.gear--; this.shiftT = P.shiftTime * 0.6; } }
       }
     }
     // rear axle (welded diff: both rear wheels turn together)
     {
-      const I = P.wheelI[2] + P.wheelI[3] + Math.abs(ratio) * 0.02 * Math.abs(ratio);   // + a bit of engine inertia through the gears
-      const tyre = (RL.contact ? RL._fxr : 0) + (RR.contact ? RR._fxr : 0);
-      let om = axleOmega + dt * (drive - tyre) / I;
-      const tb = brake * P.brakeTotal * (1 - P.brakeBias) + hb * P.handbrake;
-      if (tb > 0) { const dw = tb * dt / I; if (Math.abs(om) <= dw) om = 0; else om -= Math.sign(om) * dw; }
-      RL.omega = RR.omega = om;
+      // two rear wheels + a differential. Sum mode carries the engine; difference mode is what the diff locks.
+      const Iw = P.wheelI[2], I = 2 * Iw + Math.abs(ratio) * 0.02 * Math.abs(ratio);   // + a bit of engine inertia through the gears
+      const tL = RL.contact ? RL._fxr : 0, tR = RR.contact ? RR._fxr : 0;
+      // tyre torque can pull a wheel to road speed but never past it in one step (stiff - keeps hard landings sane)
+      const noCross = (x0, x1, x0road) => (x0 - x0road) * (x1 - x0road) < 0 ? x0road : x1;
+      const vxL = RL.contact ? RL.vx / RL.r : RL.omega, vxR = RR.contact ? RR.vx / RR.r : RR.omega;
+      let om = noCross(axleOmega, axleOmega - dt * (tL + tR) / I, (vxL + vxR) / 2) + dt * drive / I;
+      const od0 = (RL.omega - RR.omega) / 2;
+      let od = noCross(od0, od0 + dt * (tR - tL) / (2 * Iw), (vxL - vxR) / 2);
+      let tMax = Infinity;
+      if (P.diff === 'open') tMax = P.diffPreload * 0.3;
+      else if (P.diff === 'lsd') tMax = P.diffPreload + (drive * Math.sign(ratio || 1) >= 0 ? P.diffPower : P.diffCoast) * Math.abs(drive);
+      const tReq = od * Iw / dt, tC = clamp(tReq, -tMax, tMax);
+      od -= dt * tC / Iw;
+      this.diffLock = tMax === Infinity ? 1 : Math.min(1, Math.abs(tC) / Math.max(1, Math.abs(tReq)));
+      let oL = om + od, oR = om - od;
+      const tb = (brake * P.brakeTotal * (1 - P.brakeBias) + hb * P.handbrake) / 2;     // per wheel
+      if (tb > 0) { const dw = tb * dt / Iw * 2 * Iw / I;
+        for (const k of [0, 1]) { let o = k ? oR : oL; if (Math.abs(o) <= dw) o = 0; else o -= Math.sign(o) * dw; if (k) oR = o; else oL = o; } }
+      // in the air the engine (limiter + engine braking) holds the wheels at the rev limit
+      if (!this.clutchIn && this.gear !== 0 && !RL.contact && !RR.contact) {
+        const maxOm = (P.redline + 120) * 2 * Math.PI / 60 / Math.abs(ratio), avg = (oL + oR) / 2;
+        if (Math.abs(avg) > maxOm) { const d = Math.sign(avg) * maxOm - avg; oL += d; oR += d; }
+      }
+      RL.omega = oL; RR.omega = oR;
       // the wheels' own spin pushes back on the body (the tyre force already carries the rest):
       // spinning them up in the air tips the nose up, braking them tips it down - the Throttle Bots trick
-      T = V.add(T, V.mul(left, -I * (om - axleOmega) / dt));
+      T = V.add(T, V.mul(left, -I * ((oL + oR) / 2 - axleOmega) / dt));
     }
     // front wheels roll freely
     for (const w of [this.W[0], this.W[1]]) {
       const I = P.wheelI[w.i];
       let om = w.omega + dt * (-(w.contact ? w._fxr : 0)) / I;
+      if (w.contact) { const o0 = w.vx / w.r; if ((w.omega - o0) * (om - o0) < 0) om = o0; }
       const tb = brake * P.brakeTotal * P.brakeBias / 2;
       if (tb > 0) { const dw = tb * dt / I; if (Math.abs(om) <= dw) om = 0; else om -= Math.sign(om) * dw; }
       if (!w.contact) om *= 1 - 0.3 * dt;
@@ -544,6 +586,17 @@
     const padMode = inp.steerMode !== 'wheel';
     let target = clamp(inp.steer || 0, -1, 1) * P.maxSteer;
     if (padMode && P.speedSens > 0) target /= 1 + (Math.max(0, vFwd) / P.speedSens) ** 2;
+    const lockSlip = inp.padLockSlip != null ? inp.padLockSlip : P.padLockSlip;
+    if (padMode && lockSlip > 0 && vFwd > 4) {
+      // grip driving: don't steer the fronts past their peak slip angle (that just scrubs speed and pushes).
+      // Fades out as the car slides, so drifts keep full lock.
+      const fa = this.toWorld([0, this.W[0].hub0[1], this.W[0].hub0[2]]), vf = velAt(fa);
+      const bf = Math.atan2(V.dot(vf, left), Math.max(0.5, V.dot(vf, fwd)));
+      const aLim = Math.atan(P.alphaPeakF) * lockSlip;
+      const fade = clamp(1 - (Math.abs(this.slipAngle || 0) - 0.09) / 0.16, 0, 1) * clamp((vFwd - 4) / 6, 0, 1);
+      const lim = target > 0 ? Math.min(target, Math.max(0, bf + aLim)) : Math.max(target, Math.min(0, bf - aLim));
+      target += (lim - target) * fade;
+    }
     if (padMode && P.padSteerRate > 0) {                          // smooth the stick at speed (thumbsticks snap)
       const rate = P.padSteerRate / (1 + Math.max(0, vFwd) / 18), pt = this.padTarget == null ? target : this.padTarget;
       this.padTarget = pt + clamp(target - pt, -rate * dt, rate * dt); target = this.padTarget;
@@ -594,8 +647,43 @@
         T = V.add(T, V.mul(fwd, -aa * (6000 * roll + 1800 * rollRate)));
         if (!lean) { const pitch = Math.asin(clamp(V.dot(fwd, [0, 1, 0]), -1, 1)), pitchRate = V.dot(this.w, left);
           T = V.add(T, V.mul(left, aa * (5000 * pitch * 0.6 - 1500 * pitchRate))); }
-        const yawRate = V.dot(this.w, up); T = V.add(T, V.mul(up, clamp(inp.steer || 0, -1, 1) * aa * 1500 - aa * 600 * yawRate));
+        if (!this.trick) {                                            // yaw hold: takeoff yaw dies out instead of spinning you
+          const yawRate = V.dot(this.w, up); T = V.add(T, V.mul(up, clamp(inp.steer || 0, -1, 1) * aa * 900 - aa * 4200 * yawRate));
+        }
       }
+    }
+    // ---------------- tricks: 360s in the air, land straight for a boost ----------------
+    {
+      const tb = (inp.trick || (inp.handbrake || 0) > 0.5) ? 1 : 0, press = tb && !this.trickPrev; this.trickPrev = tb;
+      const air = airborne === 4, yawRate = V.dot(this.w, up), Iy = P.yawInertia || P.inertia[1];
+      if (P.tricks && air && this.airT > 0.12 && press) {
+        let k = this.trick;
+        if (!k) { const dir = Math.abs(inp.steer || 0) > 0.25 ? Math.sign(inp.steer) : (Math.sign(yawRate) || 1); k = this.trick = { dir, ang: 0, target: 0, from: 0, t: 0, spins: 0 }; }
+        const x = Math.min(1, k.t / P.trickTime);                    // chain: start the next spin from where the last one is
+        k.from = k.from + (k.target - k.from) * x * x * (3 - 2 * x); k.target += 2 * Math.PI; k.t = 0;
+      }
+      const k = this.trick;
+      if (k && air) {
+        k.t += dt; k.ang += yawRate * k.dir * dt;
+        const Tt = P.trickTime, x = Math.min(1, k.t / Tt), span = k.target - k.from;
+        const thD = k.from + span * x * x * (3 - 2 * x), wD = k.t < Tt ? span * 6 * x * (1 - x) / Tt : 0;
+        T = V.add(T, V.mul(up, k.dir * Iy * (70 * (thD - k.ang) + 16 * (wD - yawRate * k.dir))));   // follows the spin, then holds the heading
+        const n = Math.floor((k.ang + 0.35) / (2 * Math.PI));
+        if (n > k.spins) { k.spins = n; this.onTrick && this.onTrick('spin', n); }
+      }
+      if (this.wasAir && !air && this.airT0 > 0.25 && k) {           // just landed with a trick going
+        const n = k.spins, failed = k.target - k.ang > 0.4 || n * 2 * Math.PI < k.target - 0.4;
+        {
+          const vl = V.dot(this.v, left), vf = V.dot(this.v, fwd), beta = Math.abs(Math.atan2(vl, Math.abs(vf)));
+          const clean = !failed && beta < 0.45 && vf > 2;
+          if (clean) { const lvl = Math.min(3, n); this.boostLevel = lvl; this.boostT = 0.6 + 0.35 * lvl; this.boostPower = 3000 + 1500 * lvl; this.onBoost && this.onBoost(lvl); }
+          this.onTrick && this.onTrick(clean ? 'landed' : 'bailed', n);
+        }
+        this.trick = null;
+      }
+      if (!air && !this.wasAir) this.trick = null;
+      if (air) this.airT0 = this.airT + dt;
+      this.wasAir = air;
     }
     // ---------------- aero ----------------
     addForce(V.mul(this.v, -0.5 * 1.2 * P.cdA * spd), this.x);

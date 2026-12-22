@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22h';
+const BUILD = '2026-12-22i';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -49,6 +49,7 @@ const TUNE = [
   ['caster', 'Caster', 0, 14, 0.5, 'deg', 'Steering', 'Steering axis leaning back. Self-centring, weight and a diagonal weight shift as you steer.'],
   ['scrub', 'Scrub radius', -20, 80, 1, 'mm', 'Steering', 'How far the contact patch sits outside where the steering axis meets the ground. Big = braking and bumps tug the wheel.'],
   ['trail', 'Mechanical trail', 0, 80, 1, 'mm', 'Steering', 'How far ahead of the contact patch the steering axis meets the ground. More = stronger self-steer.'],
+  ['padLockSlip', 'Pad steering limit', 0, 2, 0.05, 'raw', 'Steering', 'Controller/phone, grip driving only: stops the fronts past this x their peak slip angle (1 = right at the peak, 0 = off). Lets go once you are drifting.'],
   ['camberF', 'Front camber', -8, 2, 0.1, 'deg', 'Alignment', 'Negative = top of the tyre leans in. A few degrees grips better in corners.'],
   ['camberR', 'Rear camber', -5, 2, 0.1, 'deg', 'Alignment', ''],
   ['toeF', 'Front toe (per wheel)', -1, 1, 0.05, 'deg', 'Alignment', '+ = toe-in (stable), - = toe-out (sharper turn-in).'],
@@ -79,9 +80,16 @@ const TUNE = [
   ['aeroRear', 'Downforce on the rear', 30, 85, 1, 'pct', 'Aero & balance', 'More on the rear = more stable at speed, less on the rear = looser.'],
   ['muF', 'Front tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', ''],
   ['muR', 'Rear tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', 'Lower = easier to slide.'],
+  ['slideGrip', 'Sliding grip (dynamic friction)', 60, 99, 1, 'pct', 'Tyres', 'Grip once the tyre is sliding, as a share of its peak (static) grip. Lower = snappier breakaway, harder to catch. Higher = lazy, holdable slides. AC Camaro: ~90%.'],
+  ['alphaPeakF', 'Front peak slip angle', 0.07, 0.25, 0.005, 'raw', 'Tyres', 'tan of the slip angle where the front tyres hit peak grip (0.13 = 7.4°, 0.19 = 11° like the AC Camaro semi-slicks). Higher = softer, more progressive.'],
+  ['alphaPeakR', 'Rear peak slip angle', 0.07, 0.25, 0.005, 'raw', 'Tyres', 'Same for the rear. Rear higher than front = more stable, rear lower = looser.'],
+  ['slipPeak', 'Peak slip ratio (drive/brake)', 0.05, 0.25, 0.005, 'raw', 'Tyres', 'How much wheelspin gives the most drive.'],
   ['brakeTotal', 'Brake strength', 3000, 12000, 100, 'raw', 'Brakes', 'N·m, all four wheels.'],
   ['brakeBias', 'Brake bias (front)', 40, 85, 1, 'pct', 'Brakes', 'More rear bias rotates the car on corner entry.'],
   ['handbrake', 'E-brake strength', 500, 8000, 100, 'raw', 'Brakes', 'N·m on the rear axle.'],
+  ['diffPower', 'Diff lock on power', 0, 100, 5, 'pct', 'Differential', 'LSD only: lock as a share of the drive torque (AC Camaro 60%). 100% = nearly welded.'],
+  ['diffCoast', 'Diff lock off power', 0, 100, 5, 'pct', 'Differential', 'LSD only: lock when coasting / engine braking (AC Camaro 60%).'],
+  ['diffPreload', 'Diff preload', 0, 400, 5, 'raw', 'Differential', 'N·m of lock always there, even with no torque (AC Camaro 30).'],
   ['powerMul', 'Engine power', 50, 200, 5, 'pct', 'Engine', ''],
   ['redline', 'Redline', 6000, 9000, 100, 'raw', 'Engine', 'rpm'],
 ];
@@ -91,7 +99,7 @@ const saveSetup = () => Store.set('setup', setup);
 function carParams() {
   const P = {};
   for (const t of TUNE) if (setup[t[0]] != null && t[0] !== 'powerMul') P[t[0]] = setup[t[0]];
-  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch; P.thermal = setup.thermal !== false; P.suspF = setup.suspF || 'generic'; P.suspR = setup.suspR || 'generic'; P.linkForces = setup.linkForces !== false;
+  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch; P.thermal = setup.thermal !== false; P.diff = setup.diff || 'lsd'; P.suspF = setup.suspF || 'generic'; P.suspR = setup.suspR || 'generic'; P.linkForces = setup.linkForces !== false;
   P.torque = Physics.DEFAULT.torque.map(([r, t]) => [r * (setup.redline || 7300) / 7300, t * (setup.powerMul || 1)]);
   P.upRpm = (setup.redline || 7300) - 400; P.downRpm = Math.min(3400, (setup.redline || 7300) * 0.42);
   P.boost = settings.boost;
@@ -735,7 +743,12 @@ document.addEventListener('click', e => {
 });
 function rebuildCar(keepPlace) {
   const x = car.x.slice(), q = car.q.slice(), v = car.v.slice(), started = car.started;
-  car = new Physics.Car(carParams()); car.started = started; car.onBoost = onBoost;
+  car = new Physics.Car(carParams()); car.started = started; car.onBoost = onBoost; car.onTrick = onTrick;
+function onTrick(kind, n) {
+  if (kind === 'spin') { flash(n === 1 ? '360!' : n === 2 ? 'DOUBLE 360!' : n + 'x 360!'); Haptics.hit && Haptics.hit('boost'); }
+  if (kind === 'bailed') flash(n ? 'Landed sideways!' : 'Too late!');
+}
+car.onTrick = onTrick;
   if (keepPlace) { const i = track.locate(x[0], x[2]); const p = track.S[i]; car.reset([p.x, track._h(p.x, p.z) + 0.05, p.z], track.heading(i)); }
   void q; void v;
 }
@@ -749,6 +762,7 @@ function buildGarage() {
     <label class="chk"><input data-nav type="checkbox" id="hbClutch" ${setup.hbClutch ? 'checked' : ''}> Clutch in with the e-brake</label>
     <label class="chk"><input data-nav type="checkbox" id="thermal" ${setup.thermal !== false ? 'checked' : ''}> Tyre temperatures (grip curve from the AC Camaro's semi-slicks: a little down cold, flat 60–160 °C, fades when cooked)</label>
     <div class="help" id="gbInfo"></div>
+    <label>Differential <select data-nav id="diffSel"><option value="lsd" ${(setup.diff || 'lsd') === 'lsd' ? 'selected' : ''}>Clutch LSD (power / coast / preload below)</option><option value="welded" ${setup.diff === 'welded' ? 'selected' : ''}>Welded</option><option value="open" ${setup.diff === 'open' ? 'selected' : ''}>Open</option></select></label>
     <h3>Suspension type</h3>
     <label>Front <select data-nav id="suspF"><option value="generic" ${setup.suspF !== 'strut' ? 'selected' : ''}>Simple corners (camber gain slider)</option><option value="strut" ${setup.suspF === 'strut' ? 'selected' : ''}>MacPherson strut (E46-style)</option></select></label>
     <label>Rear <select data-nav id="suspR"><option value="generic" ${setup.suspR !== 'solid' ? 'selected' : ''}>Independent (simple corners)</option><option value="solid" ${setup.suspR === 'solid' ? 'selected' : ''}>Solid axle, torque arm + panhard bar</option></select></label>
@@ -768,6 +782,7 @@ function buildGarage() {
   $('gbFinal').addEventListener('change', e => { const f = +e.target.value; if (f > 1 && f < 8) setup.final = f; info(); });
   $('hbClutch').addEventListener('change', e => setup.hbClutch = e.target.checked);
   $('thermal').addEventListener('change', e => setup.thermal = e.target.checked);
+  $('diffSel').addEventListener('change', e => setup.diff = e.target.value);
   $('suspF').addEventListener('change', e => setup.suspF = e.target.value);
   $('suspR').addEventListener('change', e => setup.suspR = e.target.value);
   $('linkForces').addEventListener('change', e => setup.linkForces = e.target.checked);
@@ -777,8 +792,8 @@ function buildGarage() {
 function buildControls() {
   const pads = Input.pads();
   let html = `<p>Driving with: <b>${lastInp.device}</b>. Whatever you touch last takes over.</p>
-    <h3>Keyboard</h3><div class="help">W/↑ gas · S/↓ brake (hold at a stop = reverse) · A/D steer · Space e-brake · X clutch · R reset · C camera · E/Q shift (manual) · T telemetry · Esc pause</div>
-    <h3>Controller</h3><div class="help">Left stick steer (up/down leans in the air) · RT gas · LT brake · A or RB e-brake · B clutch · X reset · Y camera · Back telemetry · Start pause</div>
+    <h3>Keyboard</h3><div class="help">W/↑ gas · S/↓ brake (hold at a stop = reverse) · A/D steer · Space e-brake (in the air: 360 trick, steer picks the way) · F trick · X clutch · R reset · C camera · E/Q shift (manual) · T telemetry · Esc pause</div>
+    <h3>Controller</h3><div class="help">Left stick steer (up/down leans in the air) · RT gas · LT brake · A or RB e-brake (in the air: 360 trick) · LB trick · B clutch · X reset · Y camera · Back telemetry · Start pause</div>
     <h3>Phone / tablet</h3><div class="help">Drag the left side to steer, big GAS / BRAKE / E-BRAKE on the right. Or steer by tilting.</div>
     <button data-nav data-act="tilt">${Input.tilt.on ? 'Tilt steering: ON (tap to turn off)' : 'Tilt steering: off (tap to turn on)'}</button>
     <h3>Connected</h3>`;
@@ -914,7 +929,7 @@ function frame(now) {
       car.colRatio = ratio;
     }
     const A = assistFor(inp.device);
-    const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, clutch: inp.clutch, steerMode: inp.steerMode,
+    const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, clutch: inp.clutch, trick: inp.trick, steerMode: inp.steerMode,
       counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, swingAssist: A.swing, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
     // in the air: controller stick up/down leans (Throttle Bots style); keyboard / phone lean with gas and brake
     pin.lean = inp.device === 'pad' ? -inp.lean : (inp.throttle - inp.brake) * 0.7;

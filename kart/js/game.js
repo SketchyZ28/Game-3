@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22e';
+const BUILD = '2026-12-22f';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -20,12 +20,13 @@ const settings = Object.assign({
 const saveSettings = () => Store.set('settings', settings);
 // assists are separate for controller/keyboard and for phone/tablet. Wheels never get any.
 const ASSIST_PRESETS = {
-  off: { counter: 0, spin: 0, spinStart: 90, slip: 0 },
-  light: { counter: 0.45, spin: 0.2, spinStart: 45, slip: 8 },
-  medium: { counter: 0.7, spin: 0.35, spinStart: 30, slip: 6 },
-  full: { counter: 1.0, spin: 0.6, spinStart: 17, slip: 3.5 },
+  off: { counter: 0, spin: 0, spinStart: 90, slip: 0, swing: 0 },
+  light: { counter: 0.45, spin: 0.2, spinStart: 45, slip: 8, swing: 0.5 },
+  medium: { counter: 0.7, spin: 0.35, spinStart: 30, slip: 6, swing: 0.7 },
+  full: { counter: 1.0, spin: 0.6, spinStart: 17, slip: 3.5, swing: 0.9 },
 };
 settings.assistPad = Object.assign({}, ASSIST_PRESETS.light, settings.assistPad || {});
+if (settings.assistPad.swing == null) settings.assistPad.swing = 0.5;
 settings.assistTouch = Object.assign({}, ASSIST_PRESETS.full, settings.assistTouch || {});
 const assistFor = dev => dev === 'touch' ? settings.assistTouch : settings.assistPad;
 
@@ -56,6 +57,11 @@ const TUNE = [
   ['zetaReb', 'Rebound damping', 0.1, 1.2, 0.02, 'raw', 'Suspension', 'Damping ratio when it extends.'],
   ['arbF', 'Front anti-roll bar', 0, 40000, 500, 'raw', 'Suspension', 'N/m. Stiffer front = more understeer.'],
   ['arbR', 'Rear anti-roll bar', 0, 40000, 500, 'raw', 'Suspension', 'N/m. Stiffer rear = more oversteer.'],
+  ['yawInertia', 'Yaw inertia', 1100, 3200, 50, 'raw', 'Aero & balance', 'kg·m². More = calmer and easier to hold at speed, but slower to rotate. A fine line.'],
+  ['finK', 'Fins / wing stability', 0, 10, 0.1, 'raw', 'Aero & balance', 'Weathervane: pulls the nose back in line with where you are going, stronger with speed. Rear-first it swings the car back around.'],
+  ['aeroYawDamp', 'Aero yaw damping', 0, 60, 1, 'raw', 'Aero & balance', 'Air resisting rotation, grows with speed.'],
+  ['clA', 'Downforce', 0, 2, 0.05, 'raw', 'Aero & balance', 'More grip at speed (and more drag).'],
+  ['aeroRear', 'Downforce on the rear', 30, 85, 1, 'pct', 'Aero & balance', 'More on the rear = more stable at speed, less on the rear = looser.'],
   ['muF', 'Front tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', ''],
   ['muR', 'Rear tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', 'Lower = easier to slide.'],
   ['brakeTotal', 'Brake strength', 3000, 12000, 100, 'raw', 'Brakes', 'N·m, all four wheels.'],
@@ -655,10 +661,11 @@ function assistUI(k) {
     + r('counter', 'Counter-steer help', 0, 1, 0.05, a.counter, v => Math.round(v * 100) + '%')
     + r('spin', 'Spin catch', 0, 1, 0.05, a.spin, v => Math.round(v * 100) + '%')
     + r('spinStart', 'Spin catch starts at', 10, 90, 1, a.spinStart, v => Math.round(v) + '°')
-    + r('slip', 'Wheelspin limit', 0, 15, 0.5, a.slip, v => +v ? (+v).toFixed(1) + ' m/s' : 'off');
+    + r('slip', 'Wheelspin limit', 0, 15, 0.5, a.slip, v => +v ? (+v).toFixed(1) + ' m/s' : 'off')
+    + r('swing', 'Swing-back help (backies)', 0, 1, 0.05, a.swing != null ? a.swing : 0.5, v => Math.round(v * 100) + '%');
 }
 function wireAssist(k) {
-  const a = settings['assist' + k], f = { counter: v => Math.round(v * 100) + '%', spin: v => Math.round(v * 100) + '%', spinStart: v => Math.round(v) + '°', slip: v => +v ? (+v).toFixed(1) + ' m/s' : 'off' };
+  const a = settings['assist' + k], f = { counter: v => Math.round(v * 100) + '%', spin: v => Math.round(v * 100) + '%', spinStart: v => Math.round(v) + '°', slip: v => +v ? (+v).toFixed(1) + ' m/s' : 'off', swing: v => Math.round(v * 100) + '%' };
   for (const id of Object.keys(f)) $('a' + k + id).addEventListener('input', e => { a[id] = +e.target.value; $('v' + k + id).textContent = f[id](a[id]); $('a' + k + 'Pre').value = ''; saveSettings(); });
   $('a' + k + 'Pre').addEventListener('change', e => { const p = ASSIST_PRESETS[e.target.value]; if (!p) return; Object.assign(a, p); saveSettings(); buildSettings(); });
 }
@@ -750,7 +757,7 @@ function frame(now) {
     }
     const A = assistFor(inp.device);
     const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, clutch: inp.clutch, steerMode: inp.steerMode,
-      counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
+      counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, swingAssist: A.swing, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
     // in the air: controller stick up/down leans (Throttle Bots style); keyboard / phone lean with gas and brake
     pin.lean = inp.device === 'pad' ? -inp.lean : (inp.throttle - inp.brake) * 0.7;
     pin.airAssist = inp.steerMode === 'wheel' ? 0 : 0.8;

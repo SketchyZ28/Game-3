@@ -61,6 +61,7 @@
   const DEFAULT = {
     mass: 1150,
     inertia: [1450, 1550, 470],                 // about body x (pitch), y (yaw), z (roll), kg m^2
+    yawInertia: 1900,                          // kg m^2: more = calmer at speed but slower to rotate (overrides inertia[1])
     com: [0, 0.47, 0.06],                       // centre of mass in model coordinates (model origin on the ground)
     wheels: [                                  // hub positions in the model at static ride height
       { pos: [0.80, 0.34, 1.13], r: 0.34, front: true, side: 1 },
@@ -106,7 +107,10 @@
     brakeTotal: 7200, brakeBias: 0.64,         // N m all four wheels together; share on the front
     handbrake: 3200,                           // N m: e-brake strength (rear axle)
     hbClutch: true,                            // pulling the e-brake past 30% also clutches in (no drive), like a hydro e-brake
-    cdA: 0.78, clA: 0.45,                      // drag / downforce area x coefficient
+    cdA: 0.78, clA: 0.55,                      // drag / downforce area x coefficient
+    aeroRear: 0.65,                            // share of the downforce on the rear axle (the wing)
+    finK: 3.5,                                 // fins / wing end plates: weathervane yaw moment, m^3 (x 0.5 rho v^2 x sin(slide))
+    aeroYawDamp: 18,                           // N m s per (m/s): air resisting rotation, grows with speed
     // arcade
     boost: true,
     counterAssist: 1.0,                       // pad/phone: auto counter-steer into a slide (0 = off). Wheels get none.
@@ -115,7 +119,9 @@
     assistLead: 0.34,                          // s: how far ahead the counter-steer assist looks
     airLean: 5500,                             // N m of lean torque in the air (stick up/down or W/S)
     airAssist: 0.8,                            // pad/phone: self-righting in the air (0 = off)
-    speedSens: 24,                             // pad/phone: steering lock shrinks with speed (m/s where it's ~halved)
+    swingAssist: 0.5,                          // pad/phone: pulls the car back around out of a backie (0 = off)
+    padSteerRate: 3.2,                         // pad/phone: road-wheel rad/s at a standstill, slower at speed
+    speedSens: 20,                             // pad/phone: steering lock shrinks with speed (m/s where it's ~halved)
     slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
   };
 
@@ -414,6 +420,10 @@
     const padMode = inp.steerMode !== 'wheel';
     let target = clamp(inp.steer || 0, -1, 1) * P.maxSteer;
     if (padMode && P.speedSens > 0) target /= 1 + (Math.max(0, vFwd) / P.speedSens) ** 2;
+    if (padMode && P.padSteerRate > 0) {                          // smooth the stick at speed (thumbsticks snap)
+      const rate = P.padSteerRate / (1 + Math.max(0, vFwd) / 18), pt = this.padTarget == null ? target : this.padTarget;
+      this.padTarget = pt + clamp(target - pt, -rate * dt, rate * dt); target = this.padTarget;
+    } else this.padTarget = target;
     const assist = padMode ? (inp.counterAssist != null ? inp.counterAssist : P.counterAssist) : 0;
     if (assist > 0 && spd > 4 && vFwd > 0) {
       // only once it's really sliding (past ~9 deg): counter-steer toward where the car is going,
@@ -465,7 +475,18 @@
     }
     // ---------------- aero ----------------
     addForce(V.mul(this.v, -0.5 * 1.2 * P.cdA * spd), this.x);
-    addForce(V.mul(up, -0.5 * 1.2 * P.clA * vFwd * vFwd), this.x);
+    {
+      const df = 0.5 * 1.2 * P.clA * vFwd * vFwd;
+      addForce(V.mul(up, -df * (1 - P.aeroRear)), this.toWorld([0, P.com[1], this.W[0].hub0[2]]));
+      addForce(V.mul(up, -df * P.aeroRear), this.toWorld([0, P.com[1], this.W[2].hub0[2]]));
+      // fins: the full slide angle (0..180) so going rear-first the air swings the car back around
+      const vLatA = V.dot(this.v, left), beta = Math.atan2(vLatA, vFwd), q = 0.5 * 1.2 * spd * spd;
+      const yawRate = V.dot(this.w, up);
+      T = V.add(T, V.mul(up, P.finK * q * Math.sin(beta) - P.aeroYawDamp * spd * yawRate));
+      // pad / phone: swing-back help once you're past ~100 deg (backies)
+      const sw = inp.steerMode === 'wheel' ? 0 : (inp.swingAssist != null ? inp.swingAssist : P.swingAssist);
+      if (sw > 0 && spd > 1.5 && Math.abs(beta) > 1.75) T = V.add(T, V.mul(up, sw * 5500 * Math.sin(beta) * Math.min(1, spd / 5)));
+    }
 
     // ---------------- walls + body vs ground ----------------
     this.wallHit = 0;
@@ -496,7 +517,7 @@
     this.v = V.madd(this.v, F, dt / m);
     this.x = V.madd(this.x, this.v, dt);
     const qi = Q.inv(this.q);
-    const wb = Q.rot(qi, this.w), tb = Q.rot(qi, T), I = P.inertia;
+    const wb = Q.rot(qi, this.w), tb = Q.rot(qi, T), I = [P.inertia[0], P.yawInertia || P.inertia[1], P.inertia[2]];
     const Iw = [I[0] * wb[0], I[1] * wb[1], I[2] * wb[2]];
     const gyro = V.cross(wb, Iw);
     const wb2 = [wb[0] + dt * (tb[0] - gyro[0]) / I[0], wb[1] + dt * (tb[1] - gyro[1]) / I[1], wb[2] + dt * (tb[2] - gyro[2]) / I[2]];

@@ -121,6 +121,7 @@ const Input = (function () {
     ['gas', 'Press the GAS pedal all the way down'],
     ['brake', 'Press the BRAKE pedal all the way down'],
     ['hb', 'Pull the E-BRAKE (or press the button you want for it)'],
+    ['clutch', 'Press the CLUTCH pedal (or a button). Skip if you have none'],
   ];
   function wizardTick() {
     if (!wiz) return null;
@@ -150,7 +151,7 @@ const Input = (function () {
   function wizardCancel() { wiz = null; }
   function wizardText() { return wiz ? WIZ[wiz.step][1] : ''; }
   function rigSetting(k, v) { if (!rigMap) rigMap = {}; if (v === undefined) return rigMap[k]; rigMap[k] = v; Store.set('rig', rigMap); }
-  const rigDevs = () => rigMap ? new Set(['steer', 'gas', 'brake', 'hb'].map(k => rigMap[k] && rigMap[k].dev).filter(Boolean)) : new Set();
+  const rigDevs = () => rigMap ? new Set(['steer', 'gas', 'brake', 'hb', 'clutch'].map(k => rigMap[k] && rigMap[k].dev).filter(Boolean)) : new Set();
   function readRig() {
     const byId = {}; for (const g of pads()) if (!byId[g.id]) byId[g.id] = g;
     const val = m => {
@@ -162,7 +163,7 @@ const Input = (function () {
     let st = 0;
     const s = rigMap.steer, gs = s && byId[s.dev];
     if (gs && gs.axes[s.i] != null) { const c = (s.min + s.max) / 2, h = (s.max - s.min) / 2 || 1; st = clamp((gs.axes[s.i] - c) / h, -1, 1); if (!s.inv) st = -st; }
-    return { steer: st, throttle: val(rigMap.gas), brake: val(rigMap.brake), handbrake: val(rigMap.hb), wheel: true, id: 'rig', deg: rigMap.degrees || 900 };
+    return { steer: st, throttle: val(rigMap.gas), brake: val(rigMap.brake), handbrake: val(rigMap.hb), clutch: val(rigMap.clutch), wheel: true, id: 'rig', deg: rigMap.degrees || 900 };
   }
 
   // ---------------- per-frame poll ----------------
@@ -174,7 +175,7 @@ const Input = (function () {
     const kl = keys.ArrowLeft || keys.KeyA, kr = keys.ArrowRight || keys.KeyD;
     const kt = (kl ? 1 : 0) - (kr ? 1 : 0);
     kSteer += (kt - kSteer) * Math.min(1, dt * (kt === 0 ? 7 : 4.5));    // keys ease in like a stick
-    const kb = { steer: kSteer, throttle: (keys.ArrowUp || keys.KeyW) ? 1 : 0, brake: (keys.ArrowDown || keys.KeyS) ? 1 : 0, handbrake: keys.Space ? 1 : 0 };
+    const kb = { steer: kSteer, throttle: (keys.ArrowUp || keys.KeyW) ? 1 : 0, brake: (keys.ArrowDown || keys.KeyS) ? 1 : 0, handbrake: keys.Space ? 1 : 0, clutch: keys.KeyX ? 1 : 0 };
     if (tap('KeyR')) taps.reset = 1; if (tap('KeyC')) taps.camera = 1; if (tap('Escape') || tap('KeyP')) taps.pause = 1;
     if (tap('KeyE') || tap('ShiftLeft') || tap('ShiftRight')) taps.up = 1; if (tap('KeyQ') || tap('ControlLeft')) taps.down = 1;
     if (tap('Enter')) taps.ok = 1; if (tap('KeyT')) taps.telemetry = 1; if (tap('KeyG')) taps.garage = 1;
@@ -204,7 +205,7 @@ const Input = (function () {
         if (act < 0.02) act = 0;                          // pedal/wheel noise doesn't steal focus
       } else {
         const lx = dz(g.axes[0] || 0, 0.08);
-        r = { steer: -Math.sign(lx) * Math.pow(Math.abs(lx), 1.35), throttle: btn(g, 7), brake: btn(g, 6), handbrake: Math.max(btn(g, 0), btn(g, 5)), wheel: false, id: g.id };
+        r = { steer: -Math.sign(lx) * Math.pow(Math.abs(lx), 1.35), throttle: btn(g, 7), brake: btn(g, 6), handbrake: Math.max(btn(g, 0), btn(g, 5)), clutch: btn(g, 1), wheel: false, id: g.id };
       }
       g.buttons.forEach((b, i) => { const v = btn(g, i); if (v > 0.5 && p.b[i] <= 0.5) { act = 1;
         if (!wheel) { if (i === 3) taps.camera = 1; if (i === 2) taps.reset = 1; if (i === 9) taps.pause = 1; if (i === 8) taps.telemetry = 1; if (i === 4) taps.down = 1; if (i === 5 && false) taps.up = 1; if (i === 1) taps.back = 1; if (i === 0) taps.ok = 1; if (i === 12) taps.uiUp = 1; if (i === 13) taps.uiDown = 1; if (i === 14) taps.uiLeft = 1; if (i === 15) taps.uiRight = 1; }
@@ -221,7 +222,7 @@ const Input = (function () {
     else if (last === 'touch') { src = { steer: tilt.on ? tiltSteer() : touch.steer, throttle: touch.gas, brake: touch.brake, handbrake: touch.hb }; out.device = 'touch'; }
     else { src = kb; out.device = 'keyboard'; }
     // keyboard always works on top of everything for menus/reset
-    out.steer = src.steer; out.throttle = src.throttle; out.brake = src.brake; out.handbrake = src.handbrake;
+    out.steer = src.steer; out.throttle = src.throttle; out.brake = src.brake; out.handbrake = src.handbrake; out.clutch = src.clutch || 0;
     out.steerMode = src.wheel ? 'wheel' : 'pad';
     out.wheelDeg = src.deg || 0;
     out.taps = taps;

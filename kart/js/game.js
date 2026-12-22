@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const BUILD = '2026-12-22b';
+const BUILD = '2026-12-22c';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -17,11 +17,16 @@ const settings = Object.assign({
   manual: false, telemetry: false, wheelRatio: 0, minimap: true,
 }, Store.get('settings', {}));
 const saveSettings = () => Store.set('settings', settings);
-const ASSISTS = {
-  arcade: { counterAssist: 1.0, spinAssist: 0.6, slipLimit: 3.5, label: 'Arcade: counter-steer + spin catch + wheelspin limit' },
-  sport: { counterAssist: 0.5, spinAssist: 0.25, slipLimit: 7, label: 'Sport: lighter help' },
-  sim: { counterAssist: 0, spinAssist: 0, slipLimit: 0, label: 'Sim: no help at all' },
+// assists are separate for controller/keyboard and for phone/tablet. Wheels never get any.
+const ASSIST_PRESETS = {
+  off: { counter: 0, spin: 0, spinStart: 90, slip: 0 },
+  light: { counter: 0.45, spin: 0.2, spinStart: 45, slip: 8 },
+  medium: { counter: 0.7, spin: 0.35, spinStart: 30, slip: 6 },
+  full: { counter: 1.0, spin: 0.6, spinStart: 17, slip: 3.5 },
 };
+settings.assistPad = Object.assign({}, ASSIST_PRESETS.light, settings.assistPad || {});
+settings.assistTouch = Object.assign({}, ASSIST_PRESETS.full, settings.assistTouch || {});
+const assistFor = dev => dev === 'touch' ? settings.assistTouch : settings.assistPad;
 
 // ---------------------------------------------------------------- the setup (garage)
 const GEARBOXES = {
@@ -526,7 +531,7 @@ function updateHUD(dt) {
   // steering feel meter: real kingpin torque
   const ft = clamp(car.steerTorque / 450, -1, 1);
   $('ffbFill').style.left = (50 + Math.min(0, -ft) * 50) + '%'; $('ffbFill').style.width = Math.abs(ft) * 50 + '%';
-  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (settings.manual ? ' · manual' : '') + ' · ' + settings.assist;
+  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (settings.manual ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' : '');
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) $('flash').style.opacity = 0; }
   if (settings.telemetry) {
     const W = car.W;
@@ -610,8 +615,8 @@ function buildGarage() {
 function buildControls() {
   const pads = Input.pads();
   let html = `<p>Driving with: <b>${lastInp.device}</b>. Whatever you touch last takes over.</p>
-    <h3>Keyboard</h3><div class="help">W/↑ gas · S/↓ brake (hold at a stop = reverse) · A/D steer · Space e-brake · R reset · C camera · E/Q shift (manual) · T telemetry · Esc pause</div>
-    <h3>Controller</h3><div class="help">Left stick steer · RT gas · LT brake · A or RB e-brake · X reset · Y camera · Back telemetry · Start pause</div>
+    <h3>Keyboard</h3><div class="help">W/↑ gas · S/↓ brake (hold at a stop = reverse) · A/D steer · Space e-brake · X clutch · R reset · C camera · E/Q shift (manual) · T telemetry · Esc pause</div>
+    <h3>Controller</h3><div class="help">Left stick steer · RT gas · LT brake · A or RB e-brake · B clutch · X reset · Y camera · Back telemetry · Start pause</div>
     <h3>Phone / tablet</h3><div class="help">Drag the left side to steer, big GAS / BRAKE / E-BRAKE on the right. Or steer by tilting.</div>
     <button data-nav data-act="tilt">${Input.tilt.on ? 'Tilt steering: ON (tap to turn off)' : 'Tilt steering: off (tap to turn on)'}</button>
     <h3>Connected</h3>`;
@@ -641,10 +646,27 @@ function buildControls() {
   on('ffbGain', 'input', e => FFB.set('gain', +e.target.value)); on('ffbInv', 'change', e => FFB.set('invert', e.target.checked));
   on('hOn', 'change', e => Haptics.set('on', e.target.checked)); on('hFeel', 'change', e => Haptics.set('feel', e.target.checked)); on('hStr', 'input', e => Haptics.set('strength', +e.target.value));
 }
+function assistUI(k) {
+  const a = settings['assist' + k];
+  const r = (id, lab, min, max, step, v, fmt) => `<label>${lab} <b id="v${k}${id}">${fmt(v)}</b><input data-nav type="range" id="a${k}${id}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`;
+  return `<label>Preset <select data-nav id="a${k}Pre"><option value="">Custom</option>${Object.keys(ASSIST_PRESETS).map(p => `<option value="${p}">${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}</select></label>`
+    + r('counter', 'Counter-steer help', 0, 1, 0.05, a.counter, v => Math.round(v * 100) + '%')
+    + r('spin', 'Spin catch', 0, 1, 0.05, a.spin, v => Math.round(v * 100) + '%')
+    + r('spinStart', 'Spin catch starts at', 10, 90, 1, a.spinStart, v => Math.round(v) + '°')
+    + r('slip', 'Wheelspin limit', 0, 15, 0.5, a.slip, v => +v ? (+v).toFixed(1) + ' m/s' : 'off');
+}
+function wireAssist(k) {
+  const a = settings['assist' + k], f = { counter: v => Math.round(v * 100) + '%', spin: v => Math.round(v * 100) + '%', spinStart: v => Math.round(v) + '°', slip: v => +v ? (+v).toFixed(1) + ' m/s' : 'off' };
+  for (const id of Object.keys(f)) $('a' + k + id).addEventListener('input', e => { a[id] = +e.target.value; $('v' + k + id).textContent = f[id](a[id]); $('a' + k + 'Pre').value = ''; saveSettings(); });
+  $('a' + k + 'Pre').addEventListener('change', e => { const p = ASSIST_PRESETS[e.target.value]; if (!p) return; Object.assign(a, p); saveSettings(); buildSettings(); });
+}
 function buildSettings() {
   const opt = (id, cur, list) => `<select data-nav id="${id}">${list.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   $('settingsBody').innerHTML = `
-    <label>Driving assists (controller / phone / keyboard; wheels never get assists) ${opt('sAssist', settings.assist, [['arcade', 'Arcade'], ['sport', 'Sport'], ['sim', 'Sim']])}</label><div class="help" id="sAssistH">${ASSISTS[settings.assist].label}</div>
+    <h3>Assists: controller & keyboard</h3>${assistUI('Pad')}
+    <h3>Assists: phone & tablet</h3>${assistUI('Touch')}
+    <div class="help">Wheels never get assists. Counter-steer help steers into a slide for you; spin catch slows the car rotating once the slide passes its start angle (set it high, up to 90°, for backies); wheelspin limit caps how fast the rear tyres can spin past the road speed (0 = off).</div>
+    <h3>Game</h3>
     <label class="chk"><input data-nav type="checkbox" id="sBoost" ${settings.boost ? 'checked' : ''}> Drift boost (hold a slide, let go for a mini-turbo)</label>
     <label class="chk"><input data-nav type="checkbox" id="sManual" ${settings.manual ? 'checked' : ''}> Manual gears</label>
     <label>Speed units ${opt('sUnits', settings.units, [['mph', 'mph'], ['kmh', 'km/h']])}</label>
@@ -654,7 +676,7 @@ function buildSettings() {
     <label>Volume <input data-nav type="range" id="sVol" min="0" max="1" step="0.05" value="${Sound.cfg.vol}"></label>
     <div class="help">Build ${BUILD}</div>`;
   const on = (id, ev, f) => $(id).addEventListener(ev, f);
-  on('sAssist', 'change', e => { settings.assist = e.target.value; $('sAssistH').textContent = ASSISTS[settings.assist].label; saveSettings(); });
+  wireAssist('Pad'); wireAssist('Touch');
   on('sBoost', 'change', e => { settings.boost = e.target.checked; car.P.boost = settings.boost; saveSettings(); });
   on('sManual', 'change', e => { settings.manual = e.target.checked; saveSettings(); });
   on('sUnits', 'change', e => { settings.units = e.target.value; saveSettings(); });
@@ -719,9 +741,9 @@ function frame(now) {
       steer = clamp((inp.steer * deg / 2) / ratio / (car.P.maxSteer / DEG), -1, 1);
       car.colRatio = ratio;
     }
-    const A = ASSISTS[settings.assist];
-    const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, steerMode: inp.steerMode,
-      counterAssist: A.counterAssist, spinAssist: A.spinAssist, slipLimit: A.slipLimit, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
+    const A = assistFor(inp.device);
+    const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, clutch: inp.clutch, steerMode: inp.steerMode,
+      counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
     const g0 = car.gear;
     car.update(dt, pin, ground, wall);
     if (car.gear !== g0) Haptics.hit('shift');

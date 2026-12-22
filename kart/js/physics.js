@@ -110,7 +110,8 @@
     // arcade
     boost: true,
     counterAssist: 1.0,                       // pad/phone: auto counter-steer into a slide (0 = off). Wheels get none.
-    spinAssist: 0.6,                           // pad/phone: yaw damping once you're past ~26 deg of slide
+    spinAssist: 0.6,                           // pad/phone: yaw damping once you're past spinStart of slide
+    spinStart: 0.30,                           // rad: where the spin catch starts (up to ~1.57 = 90 deg for backies)
     assistLead: 0.34,                          // s: how far ahead the counter-steer assist looks
     speedSens: 24,                             // pad/phone: steering lock shrinks with speed (m/s where it's ~halved)
     slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
@@ -153,6 +154,7 @@
     this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.steer = 0; this.steerVel = 0;
     this.gear = 1; this.rpm = P.idle; this.shiftT = 0; this.clutch = 1;
+    this.kick = 0; this.clutchIn = false;
     this.boostCharge = 0; this.boostLevel = 0; this.boostT = 0; this.boostPower = 0; this.driftT = 0; this.offDriftT = 0;
     this.drift = 0; this.slipAngle = 0; this.steerTorque = 0; this.jack = 0;
     this.wallHit = 0; this.bumpHit = 0; this.airT = 0;
@@ -344,12 +346,24 @@
       const target = P.idle + (P.launchRpm - P.idle) * throttle;
       rpm = Math.max(rpmW, target);
     }
-    this.rpm += (rpm - this.rpm) * Math.min(1, dt * 18);
+    if (!this.clutchIn) this.rpm += (rpm - this.rpm) * Math.min(1, dt * 18);   // clutch in: the engine revs freely (below)
     if (this.rpm > P.redline) throttle *= Math.max(0, 1 - (this.rpm - P.redline) / 150);
     const tEng = engineTorque(P, this.rpm) * throttle - (throttle < 0.05 && rpmW > P.idle * 1.3 ? P.engBrake : 0);
     drive = tEng * ratio * P.eff;                                 // axle torque (signed by gear)
-    this.clutchIn = P.hbClutch && hb > 0.3;
-    if (this.clutchIn) { drive = 0; this.rpm += ((P.idle + (P.redline - P.idle) * thr) - this.rpm) * Math.min(1, dt * 6); }
+    // clutch: pedal / button, or the e-brake (hydro e-brake style). In = no drive and no engine braking,
+    // so the car rolls free (backies). Letting it out at high revs = a clutch kick until the revs match.
+    const clutchPedal = clamp(inp.clutch || 0, 0, 1);
+    const wasIn = this.clutchIn;
+    this.clutchIn = (P.hbClutch && hb > 0.3) || clutchPedal > 0.5;
+    if (this.clutchIn) { drive = 0; this.rpm += ((P.idle + (P.redline - 150 - P.idle) * thr) - this.rpm) * Math.min(1, dt * 5); }
+    else {
+      if (wasIn && this.rpm > rpmW + 600 && this.gear > 0) this.kick = Math.min(1, (this.rpm - rpmW) / P.redline);
+      if (this.kick > 0) {
+        drive += this.kick * 520 * ratio * P.eff;                    // stored engine energy dumped through the clutch
+        this.kick = Math.max(0, this.kick - dt * 3.5);
+      }
+      if (clutchPedal > 0.05) drive *= 1 - clutchPedal;              // half clutch: partial drive
+    }
     const sLim = inp.steerMode === 'wheel' ? 0 : (inp.slipLimit != null ? inp.slipLimit : P.slipLimit);
     if (sLim > 0 && drive * Math.sign(ratio) > 0) {
       const over = Math.abs(axleOmega) * RL.r - Math.abs(vFwd) - sLim;
@@ -426,7 +440,7 @@
     // ---------------- spin assist (pad / phone only) ----------------
     const sa = inp.steerMode === 'wheel' ? 0 : (inp.spinAssist != null ? inp.spinAssist : P.spinAssist);
     if (sa > 0 && spd > 5 && vFwd > 0) {
-      const over = Math.max(0, Math.abs(this.slipAngle) - 0.30);
+      const over = Math.max(0, Math.abs(this.slipAngle) - (inp.spinStart != null ? inp.spinStart : P.spinStart));
       const yawRate = V.dot(this.w, up);
       if (over > 0) T = V.add(T, V.mul(up, -sa * 22000 * Math.min(1, over * 2) * yawRate));
     }

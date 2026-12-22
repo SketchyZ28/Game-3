@@ -153,6 +153,8 @@
     swingAssist: 0.5,                          // pad/phone: pulls the car back around out of a backie (0 = off)
     padSteerRate: 3.2,                         // pad/phone: road-wheel rad/s at a standstill, slower at speed
     speedSens: 0,                              // pad/phone: old speed-based lock cut (m/s where it's ~halved), 0 = off
+    gyro: 0.5,                                 // pad/phone: RC-drift-car style yaw gyro (0 = off, 1 = strong, up to 2)
+    gyroK: 0.30,                               // s: counter-steer (rad) per rad/s of rotation beyond what the stick asks for
     padLockSlip: 1.15,                         // pad/phone: in grip driving, don't steer past this x the front tyres' peak slip angle (0 = off). Lets go when drifting.
     slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
   };
@@ -516,9 +518,9 @@
     if (sLim > 0 && drive * Math.sign(ratio) > 0) {
       // straight: hold near the peak slip ratio (best drive AND side grip). Past ~7 deg of slide, allow drift spin.
       const slideS = clamp(Math.abs(Math.sin(this.slipAngle || 0)) - 0.12, 0, 0.65);
-      const allowed = 0.9 + (0.10 + 0.012 * sLim) * Math.abs(vFwd) + 2.2 * spd * slideS;
+      const allowed = 0.3 + (0.10 + 0.012 * sLim) * Math.abs(vFwd) + 2.2 * spd * slideS * clamp((spd - 5) / 8, 0, 1);   // no drift spin at a crawl
       const over = Math.abs(axleOmega) * RL.r - Math.abs(vFwd) - allowed;
-      if (over > 0) tcWant = Math.max(0.2, 1 - over / (0.6 * allowed + 1.5));
+      if (over > 0) tcWant = Math.max(0.2 * clamp(spd / 10, 0.25, 1), 1 - over / (0.6 * allowed + 1.5));
     }
     this.tc = (this.tc == null ? 1 : this.tc) + (tcWant - (this.tc == null ? 1 : this.tc)) * Math.min(1, dt * 30);
     drive *= this.tc;
@@ -613,13 +615,28 @@
       target = target * (1 - 0.5 * sl * assist) + catchK * lead;
       target = clamp(target, -P.maxSteer, P.maxSteer);
     }
+    // ---- gyro (pad/phone): like an RC drift car's yaw gyro. It counter-steers against rotation beyond what the
+    // stick is asking for (kinematic yaw from the STICK angle, so it can't feed back on its own output), at any speed.
+    const gyro = padMode ? (inp.gyro != null ? inp.gyro : P.gyro) : 0;
+    let gyroOut = 0;
+    if (gyro > 0 && vFwd > 0.5) {
+      const yr = V.dot(this.w, up), stickSteer = clamp(inp.steer || 0, -1, 1) * P.maxSteer;
+      const kin = vFwd * Math.tan(clamp(stickSteer, -1.2, 1.2)) / this.wb;
+      let ex = yr - kin;
+      if (Math.sign(ex) !== Math.sign(yr)) ex *= 0.25;              // mostly fights over-rotation, barely touches understeer
+      const want = clamp(-gyro * P.gyroK * ex * Math.min(1, vFwd / 2), -P.maxSteer, P.maxSteer);
+      const g0 = this.gyroOut || 0, r = 6 + 10 * gyro;             // gyro servo speed, rad/s
+      gyroOut = g0 + clamp(want - g0, -r * dt, r * dt);
+      target = clamp(target + gyroOut, -P.maxSteer, P.maxSteer);
+    }
+    this.gyroOut = gyroOut;
     let Kh, Ch;
     if (inp.steerMode === 'wheel') { Kh = 60000; Ch = 900; }
     else {
       // stiff hands while you steer, or while the assist is catching a slide; loose when the stick is
       // centred and the car is straight, so the wheels self-centre from the kingpin geometry
       const a = Math.abs(inp.steer || 0), sliding = assist > 0 && spd > 4 ? Math.min(1, Math.abs(this.slipAngle) / 0.12) : 0;
-      Kh = P.handKLoose + (P.handK - P.handKLoose) * Math.min(1, Math.max(a * 1.6, sliding)); Ch = P.handC;
+      Kh = P.handKLoose + (P.handK - P.handKLoose) * Math.min(1, Math.max(a * 1.6, sliding, Math.abs(gyroOut) * 6)); Ch = P.handC;
     }
     this.steerTorque = steerTorque;
     // implicit (stable) update of the steering angle
@@ -731,8 +748,8 @@
     const qi = Q.inv(this.q);
     const wb = Q.rot(qi, this.w), tb = Q.rot(qi, T), I = [P.inertia[0], P.yawInertia || P.inertia[1], P.inertia[2]];
     const Iw = [I[0] * wb[0], I[1] * wb[1], I[2] * wb[2]];
-    const gyro = V.cross(wb, Iw);
-    const wb2 = [wb[0] + dt * (tb[0] - gyro[0]) / I[0], wb[1] + dt * (tb[1] - gyro[1]) / I[1], wb[2] + dt * (tb[2] - gyro[2]) / I[2]];
+    const gyroT = V.cross(wb, Iw);
+    const wb2 = [wb[0] + dt * (tb[0] - gyroT[0]) / I[0], wb[1] + dt * (tb[1] - gyroT[1]) / I[1], wb[2] + dt * (tb[2] - gyroT[2]) / I[2]];
     this.w = Q.rot(this.q, wb2);
     const wl = V.len(this.w);
     if (wl > 1e-9) this.q = Q.norm(Q.mul(Q.axis(V.mul(this.w, 1 / wl), wl * dt), this.q));

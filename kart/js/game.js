@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22j';
+const BUILD = '2026-12-22k';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -753,11 +753,90 @@ car.onTrick = onTrick;
   if (keepPlace) { const i = track.locate(x[0], x[2]); const p = track.S[i]; car.reset([p.x, track._h(p.x, p.z) + 0.05, p.z], track.heading(i)); }
   void q; void v;
 }
+function stockOf(t) { return t[0] === 'powerMul' ? 1 : Physics.DEFAULT[t[0]]; }
+function isStock(t, v) { const d = D[t[5]]; return Math.abs(d[0](v) - d[0](stockOf(t))) < (+t[4]) * 0.5; }
+// ---- setup codes: only what differs from stock, as short readable JSON
+function setupCode() {
+  const st = setupDefaults(), diff = {};
+  for (const [k, v] of Object.entries(setup)) {
+    const s = st[k]; const t = TUNE.find(x => x[0] === k);
+    if (t ? !isStock(t, v) : JSON.stringify(s) !== JSON.stringify(v)) diff[k] = typeof v === 'number' ? +v.toPrecision(5) : v;
+  }
+  return 'SK1' + JSON.stringify({ build: BUILD, setup: diff, assistPad: settings.assistPad, assistTouch: settings.assistTouch });
+}
+function shareCopy() {
+  const code = setupCode(), box = $('shareBox');
+  box.style.display = 'block'; $('shareApply').style.display = 'none'; box.value = code; box.select();
+  (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(code) : Promise.reject()).then(() => flash('Setup code copied'), () => { try { document.execCommand('copy'); flash('Setup code copied'); } catch (e) { flash('Select the text and copy it'); } });
+}
+function sharePaste() {
+  const box = $('shareBox'); box.style.display = 'block'; box.value = ''; box.placeholder = 'Paste a setup code here (starts with SK1)'; box.focus();
+  $('shareApply').style.display = 'inline-block';
+  $('shareApply').onclick = () => {
+    try {
+      const o = JSON.parse(box.value.trim().replace(/^SK1/, ''));
+      setup = Object.assign(setupDefaults(), o.setup || {});
+      if (o.assistPad) Object.assign(settings.assistPad, o.assistPad);
+      if (o.assistTouch) Object.assign(settings.assistTouch, o.assistTouch);
+      saveSettings(); buildGarage(); flash('Setup loaded - Apply to drive it');
+    } catch (e) { flash("That code didn't read right"); }
+  };
+}
+// ---- scrolling without bumping sliders: on touch screens a slider only moves after you tap its row,
+// and a grab rail on the right scrolls the list.
+const TOUCHY = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+(function sliderCss() {
+  const st = document.createElement('style');
+  st.textContent = `.scroll label.sl{position:relative;border-radius:8px;transition:background .15s}
+  .scroll label.sl.changed>b{color:#ffcf5a}
+  .scroll .rst{display:none;min-width:0!important;padding:2px 8px!important;margin:0 0 0 8px!important;font:600 11px system-ui!important;border-radius:8px!important;vertical-align:middle}
+  .scroll label.sl.changed .rst{display:inline-block}
+  body.touchy .scroll input[type=range]{pointer-events:none;opacity:.55}
+  body.touchy .scroll label.edit{background:#16314a;outline:2px solid var(--teal)}
+  body.touchy .scroll label.edit input[type=range]{pointer-events:auto;opacity:1}
+  body.touchy .scroll label.sl::after,body.touchy .scroll label.rng::after{content:'tap to adjust';position:absolute;right:6px;top:2px;font:600 10px system-ui;color:#7d93ab}
+  body.touchy .scroll label.edit::after{content:'adjusting - tap another row or scroll';color:var(--teal)}
+  .scroll{padding-right:44px!important;position:relative}
+  .srail{position:fixed;width:34px;border-radius:17px;background:#0f1a27cc;border:1px solid #2f3e52;z-index:40;touch-action:none}
+  .srail i{position:absolute;left:3px;right:3px;border-radius:14px;background:#2d4a66;border:1px solid var(--teal);min-height:44px}
+  .srail i::after{content:'≡';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cfe;font:700 16px system-ui}`;
+  document.head.appendChild(st);
+  if (TOUCHY) document.body.classList.add('touchy');
+})();
+function sliderSafety(el) {
+  el.querySelectorAll('label').forEach(l => { if (l.querySelector('input[type=range]') && !l.classList.contains('sl')) l.classList.add('rng'); });
+  if (TOUCHY) el.querySelectorAll('label.sl, label.rng').forEach(l => l.addEventListener('click', e => {
+    if (e.target.closest('.rst') || e.target.type === 'range') return;
+    const on = !l.classList.contains('edit'); el.querySelectorAll('label.edit').forEach(x => x.classList.remove('edit')); if (on) l.classList.add('edit');
+  }));
+  if (!el._railed) { el._railed = true; addRail(el); el.addEventListener('scroll', () => { if (TOUCHY && Math.abs(el.scrollTop - (el._lastTop || 0)) > 40) { el._lastTop = el.scrollTop; el.querySelectorAll('label.edit').forEach(x => x.classList.remove('edit')); } }); }
+}
+function addRail(el) {
+  const rail = document.createElement('div'), th = document.createElement('i'); rail.className = 'srail'; rail.appendChild(th); document.body.appendChild(rail);
+  const place = () => {
+    const r = el.getBoundingClientRect(), vis = el.offsetParent && el.scrollHeight > el.clientHeight + 4;
+    rail.style.display = vis ? 'block' : 'none'; if (!vis) return;
+    rail.style.left = (r.right - 40) + 'px'; rail.style.top = (r.top + 6) + 'px'; rail.style.height = (r.height - 12) + 'px';
+    const h = Math.max(44, (r.height - 12) * el.clientHeight / el.scrollHeight), room = r.height - 12 - h;
+    th.style.height = h + 'px'; th.style.top = (room * el.scrollTop / (el.scrollHeight - el.clientHeight || 1)) + 'px';
+  };
+  let drag = null;
+  const go = y => { const r = rail.getBoundingClientRect(), h = th.offsetHeight, f = clamp((y - r.top - drag) / (r.height - h), 0, 1); el.scrollTop = f * (el.scrollHeight - el.clientHeight); place(); };
+  rail.addEventListener('pointerdown', e => { e.preventDefault(); rail.setPointerCapture(e.pointerId); const tr = th.getBoundingClientRect(); drag = (e.clientY >= tr.top && e.clientY <= tr.bottom) ? e.clientY - tr.top : th.offsetHeight / 2; go(e.clientY); });
+  rail.addEventListener('pointermove', e => { if (drag != null) go(e.clientY); });
+  rail.addEventListener('pointerup', () => drag = null); rail.addEventListener('pointercancel', () => drag = null);
+  el.addEventListener('scroll', place); addEventListener('resize', place);
+  (function tick() { place(); requestAnimationFrame(() => setTimeout(tick, 250)); })();
+}
 function fmtVal(t, v) { const d = D[t[5]]; const x = d[0](v); return (Math.abs(x) >= 100 ? x.toFixed(0) : x.toFixed(t[4] < 0.1 ? 2 : t[4] < 1 ? 1 : 0)) + d[2]; }
 function buildGarage() {
   const el = $('garageBody'); let html = '', grp = '';
   // gearbox
-  html += `<h3>Transmission</h3><label>Gearbox <select data-nav id="gbSel">${Object.entries(GEARBOXES).map(([k, g]) => `<option value="${k}" ${setup.gearbox === k ? 'selected' : ''}>${g.name}</option>`).join('')}<option value="custom" ${setup.gearbox === 'custom' ? 'selected' : ''}>Custom</option></select></label>
+  html += `<h3>Share setup</h3><div class="help">Copy a setup code to paste in chat (or to a friend), or paste one in to load it. It holds everything you changed from stock, plus your assist settings.</div>
+    <button data-nav id="shareCopy">Copy setup code</button><button data-nav id="sharePaste">Paste setup code</button>
+    <textarea id="shareBox" rows="4" style="display:none;width:100%;box-sizing:border-box;font:12px ui-monospace,monospace;background:#05080d;color:#cfe;border:1px solid #2f3e52;border-radius:8px;padding:6px"></textarea>
+    <button data-nav id="shareApply" style="display:none">Load this code</button>
+    <h3>Transmission</h3><label>Gearbox <select data-nav id="gbSel">${Object.entries(GEARBOXES).map(([k, g]) => `<option value="${k}" ${setup.gearbox === k ? 'selected' : ''}>${g.name}</option>`).join('')}<option value="custom" ${setup.gearbox === 'custom' ? 'selected' : ''}>Custom</option></select></label>
     <label>Gear ratios <input data-nav id="gbRatios" type="text" value="${setup.gears.join(', ')}"></label>
     <label>Final drive <input data-nav id="gbFinal" type="number" step="0.01" value="${setup.final}"></label>
     <label class="chk"><input data-nav type="checkbox" id="hbClutch" ${setup.hbClutch ? 'checked' : ''}> Clutch in with the e-brake</label>
@@ -773,10 +852,16 @@ function buildGarage() {
   for (const t of TUNE) {
     if (t[6] !== grp) { grp = t[6]; html += `<h3>${grp}</h3>`; }
     const d = D[t[5]], v = setup[t[0]] != null ? setup[t[0]] : (t[0] === 'powerMul' ? 1 : Physics.DEFAULT[t[0]]);
-    html += `<label title="${t[7]}">${t[1]} <b id="gv_${t[0]}">${fmtVal(t, v)}</b><input data-nav type="range" min="${t[2]}" max="${t[3]}" step="${t[4]}" value="${d[0](v)}" data-k="${t[0]}"></label>${t[7] ? `<div class="help">${t[7]}</div>` : ''}`;
+    html += `<label class="sl ${isStock(t, v) ? '' : 'changed'}" id="gl_${t[0]}" title="${t[7]}">${t[1]} <b id="gv_${t[0]}">${fmtVal(t, v)}</b><button type="button" class="rst" data-rst="${t[0]}" title="Back to stock (${fmtVal(t, stockOf(t))})">↺ stock</button><input data-nav type="range" min="${t[2]}" max="${t[3]}" step="${t[4]}" value="${d[0](v)}" data-k="${t[0]}"></label>${t[7] ? `<div class="help">${t[7]}</div>` : ''}`;
   }
   el.innerHTML = html;
-  el.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = TUNE.find(x => x[0] === r.dataset.k); setup[t[0]] = D[t[5]][1](+r.value); $('gv_' + t[0]).textContent = fmtVal(t, setup[t[0]]); }));
+  el.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = TUNE.find(x => x[0] === r.dataset.k); setup[t[0]] = D[t[5]][1](+r.value); $('gv_' + t[0]).textContent = fmtVal(t, setup[t[0]]); $('gl_' + t[0]).classList.toggle('changed', !isStock(t, setup[t[0]])); }));
+  el.querySelectorAll('[data-rst]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation();
+    const t = TUNE.find(x => x[0] === b.dataset.rst), v = stockOf(t); setup[t[0]] = v;
+    const r = el.querySelector(`input[data-k="${t[0]}"]`); r.value = D[t[5]][0](v); $('gv_' + t[0]).textContent = fmtVal(t, v); $('gl_' + t[0]).classList.remove('changed'); }));
+  $('shareCopy').addEventListener('click', () => shareCopy());
+  $('sharePaste').addEventListener('click', () => sharePaste());
+  sliderSafety(el);
   const info = () => { const top = (setup.redline || 7300) * 2 * Math.PI / 60 / (setup.gears[setup.gears.length - 1] * setup.final) * 0.37; const [s, u] = speedText(top); $('gbInfo').textContent = `${setup.gears.length} gears · top gear redline ≈ ${s} ${u} (before drag)`; };
   $('gbSel').addEventListener('change', e => { const g = GEARBOXES[e.target.value]; setup.gearbox = e.target.value; if (g) { setup.gears = g.gears.slice(); setup.final = g.final; setup.reverse = g.reverse; $('gbRatios').value = g.gears.join(', '); $('gbFinal').value = g.final; } info(); });
   $('gbRatios').addEventListener('change', e => { const g = e.target.value.split(/[ ,]+/).map(Number).filter(x => x > 0.2 && x < 8); if (g.length) { setup.gears = g; setup.gearbox = 'custom'; $('gbSel').value = 'custom'; } info(); });
@@ -826,7 +911,8 @@ function buildControls() {
 }
 function assistUI(k) {
   const a = settings['assist' + k];
-  const r = (id, lab, min, max, step, v, fmt) => `<label>${lab} <b id="v${k}${id}">${fmt(v)}</b><input data-nav type="range" id="a${k}${id}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`;
+  const stock = k === 'Touch' ? ASSIST_PRESETS.full : ASSIST_PRESETS.light;
+  const r = (id, lab, min, max, step, v, fmt) => `<label class="sl ${Math.abs(v - stock[id]) > step / 2 ? 'changed' : ''}" id="l${k}${id}">${lab} <b id="v${k}${id}">${fmt(v)}</b><button type="button" class="rst" data-arst="${k}:${id}">↺ stock</button><input data-nav type="range" id="a${k}${id}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`;
   return `<label>Preset <select data-nav id="a${k}Pre"><option value="">Custom</option>${Object.keys(ASSIST_PRESETS).map(p => `<option value="${p}">${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}</select></label>`
     + r('gyro', 'Gyro (RC drift style)', 0, 2, 0.05, a.gyro != null ? a.gyro : 0.5, v => Math.round(v * 100) + '%')
     + r('counter', 'Counter-steer help', 0, 1, 0.05, a.counter, v => Math.round(v * 100) + '%')
@@ -837,7 +923,13 @@ function assistUI(k) {
 }
 function wireAssist(k) {
   const a = settings['assist' + k], f = { gyro: v => Math.round(v * 100) + '%', counter: v => Math.round(v * 100) + '%', spin: v => Math.round(v * 100) + '%', spinStart: v => Math.round(v) + '°', slip: v => +v ? (+v).toFixed(1) + ' m/s' : 'off', swing: v => Math.round(v * 100) + '%' };
-  for (const id of Object.keys(f)) $('a' + k + id).addEventListener('input', e => { a[id] = +e.target.value; $('v' + k + id).textContent = f[id](a[id]); $('a' + k + 'Pre').value = ''; saveSettings(); });
+  const stock = k === 'Touch' ? ASSIST_PRESETS.full : ASSIST_PRESETS.light;
+  for (const id of Object.keys(f)) {
+    const step = +$('a' + k + id).step;
+    const mark = () => $('l' + k + id).classList.toggle('changed', Math.abs(a[id] - stock[id]) > step / 2);
+    $('a' + k + id).addEventListener('input', e => { a[id] = +e.target.value; $('v' + k + id).textContent = f[id](a[id]); $('a' + k + 'Pre').value = ''; mark(); saveSettings(); });
+    document.querySelector(`[data-arst="${k}:${id}"]`).addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); a[id] = stock[id]; $('a' + k + id).value = a[id]; $('v' + k + id).textContent = f[id](a[id]); mark(); saveSettings(); });
+  }
   $('a' + k + 'Pre').addEventListener('change', e => { const p = ASSIST_PRESETS[e.target.value]; if (!p) return; Object.assign(a, p); saveSettings(); buildSettings(); });
 }
 function buildSettings() {
@@ -859,7 +951,7 @@ function buildSettings() {
     <label>Volume <input data-nav type="range" id="sVol" min="0" max="1" step="0.05" value="${Sound.cfg.vol}"></label>
     <div class="help">Build ${BUILD}</div>`;
   const on = (id, ev, f) => $(id).addEventListener(ev, f);
-  wireAssist('Pad'); wireAssist('Touch');
+  wireAssist('Pad'); wireAssist('Touch'); sliderSafety($('settingsBody'));
   on('sBoost', 'change', e => { settings.boost = e.target.checked; car.P.boost = settings.boost; saveSettings(); });
   on('sManual', 'change', e => { settings.manual = e.target.checked; saveSettings(); });
   on('sUnits', 'change', e => { settings.units = e.target.value; saveSettings(); });

@@ -113,6 +113,8 @@
     spinAssist: 0.6,                           // pad/phone: yaw damping once you're past spinStart of slide
     spinStart: 0.30,                           // rad: where the spin catch starts (up to ~1.57 = 90 deg for backies)
     assistLead: 0.34,                          // s: how far ahead the counter-steer assist looks
+    airLean: 5500,                             // N m of lean torque in the air (stick up/down or W/S)
+    airAssist: 0.8,                            // pad/phone: self-righting in the air (0 = off)
     speedSens: 24,                             // pad/phone: steering lock shrinks with speed (m/s where it's ~halved)
     slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
   };
@@ -390,6 +392,9 @@
       const tb = brake * P.brakeTotal * (1 - P.brakeBias) + hb * P.handbrake;
       if (tb > 0) { const dw = tb * dt / I; if (Math.abs(om) <= dw) om = 0; else om -= Math.sign(om) * dw; }
       RL.omega = RR.omega = om;
+      // the wheels' own spin pushes back on the body (the tyre force already carries the rest):
+      // spinning them up in the air tips the nose up, braking them tips it down - the Throttle Bots trick
+      T = V.add(T, V.mul(left, -I * (om - axleOmega) / dt));
     }
     // front wheels roll freely
     for (const w of [this.W[0], this.W[1]]) {
@@ -398,6 +403,7 @@
       const tb = brake * P.brakeTotal * P.brakeBias / 2;
       if (tb > 0) { const dw = tb * dt / I; if (Math.abs(om) <= dw) om = 0; else om -= Math.sign(om) * dw; }
       if (!w.contact) om *= 1 - 0.3 * dt;
+      T = V.add(T, V.mul(left, -I * (om - w.omega) / dt));
       w.omega = om;
     }
     for (const w of this.W) w.spin += w.omega * dt;
@@ -444,6 +450,19 @@
       const yawRate = V.dot(this.w, up);
       if (over > 0) T = V.add(T, V.mul(up, -sa * 22000 * Math.min(1, over * 2) * yawRate));
     }
+    // ---------------- in the air: lean (pitch) like Throttle Bots + pad self-righting ----------------
+    if (airborne === 4) {
+      const lean = clamp(inp.lean || 0, -1, 1);                    // + = nose up
+      T = V.add(T, V.mul(left, -lean * P.airLean));
+      const aa = inp.steerMode === 'wheel' ? 0 : (inp.airAssist != null ? inp.airAssist : P.airAssist);
+      if (aa > 0) {
+        const roll = Math.asin(clamp(V.dot(left, [0, 1, 0]), -1, 1)), rollRate = V.dot(this.w, fwd);
+        T = V.add(T, V.mul(fwd, -aa * (6000 * roll + 1800 * rollRate)));
+        if (!lean) { const pitch = Math.asin(clamp(V.dot(fwd, [0, 1, 0]), -1, 1)), pitchRate = V.dot(this.w, left);
+          T = V.add(T, V.mul(left, aa * (5000 * pitch * 0.6 - 1500 * pitchRate))); }
+        const yawRate = V.dot(this.w, up); T = V.add(T, V.mul(up, clamp(inp.steer || 0, -1, 1) * aa * 1500 - aa * 600 * yawRate));
+      }
+    }
     // ---------------- aero ----------------
     addForce(V.mul(this.v, -0.5 * 1.2 * P.cdA * spd), this.x);
     addForce(V.mul(up, -0.5 * 1.2 * P.clA * vFwd * vFwd), this.x);
@@ -458,7 +477,7 @@
         const wl = wall(p[0], p[2]);
         if (wl && wl.d > 0) {
           const nrm = [-wl.gx, 0, -wl.gz], vn = V.dot(vp, nrm);
-          const fn = Math.max(0, 260000 * wl.d - 16000 * vn);
+          const fn = Math.min(400000, Math.max(0, 260000 * Math.min(wl.d, 0.35) - 16000 * clamp(vn, -25, 25)));
           const vt = V.madd(vp, nrm, -vn), vtl = V.len(vt);
           addForce(V.add(V.mul(nrm, fn), vtl > 0.01 ? V.mul(vt, -0.35 * fn / vtl) : [0, 0, 0]), p);
           this.wallHit = Math.max(this.wallHit, fn);
@@ -467,7 +486,7 @@
       const gd = ground(p[0], p[2]);
       const pen = gd.h - p[1];
       if (pen > 0) {
-        const vn = V.dot(vp, gd.n), fn = Math.max(0, 200000 * pen - 9000 * vn);
+        const vn = V.dot(vp, gd.n), fn = Math.min(300000, Math.max(0, 200000 * Math.min(pen, 0.35) - 9000 * clamp(vn, -25, 25)));
         const vt = V.madd(vp, gd.n, -vn), vtl = V.len(vt);
         addForce(V.add(V.mul(gd.n, fn), vtl > 0.01 ? V.mul(vt, -0.6 * fn / vtl) : [0, 0, 0]), p);
       }

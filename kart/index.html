@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0b0614">
 <title>SteezKart</title>
-<meta name="claude:search" content="A 3D drift racing game in the style of a kart racer, driven on a detailed car physics simulation. Players steer a red muscle-inspired car around a hilly circuit with kerbs and tyre walls, hold drifts to charge boosts, tune the setup in a garage and watch replays from drone cameras. Worlds include a Milky Way night, a synthwave dusk and a tropical coast.">
+<meta name="claude:search" content="A 3D drift racing game in the style of a kart racer, driven on a detailed car physics simulation. Players steer a red muscle-inspired car around circuits with banked bowls, jumps, whoops and boost strips, hold drifts to charge boosts, tune the setup in a garage and watch replays from drone cameras. Worlds include a Milky Way night, a synthwave dusk and a tropical coast.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%222%22 y=%226%22 width=%2212%22 height=%225%22 rx=%222%22 fill=%22%23e53935%22/%3E%3Ccircle cx=%225%22 cy=%2212%22 r=%222%22 fill=%22%234fc3c7%22/%3E%3Ccircle cx=%2211%22 cy=%2212%22 r=%222%22 fill=%22%234fc3c7%22/%3E%3C/svg%3E">
 <style>
   :root { --teal: #4fc3c7; --red: #e53935; --ink: #0d0f14; }
@@ -110,6 +110,7 @@
   <h1>STEEZ<span>KART</span></h1>
   <div class="sub">Drift it like you mean it. Real steering geometry, jacking, camber, a welded diff and your gearbox.</div>
   <button data-nav data-act="play">Drive</button>
+  <button data-nav data-act="track">Track</button>
   <button data-nav data-act="world">World</button>
   <button data-nav data-act="garage">Garage</button>
   <button data-nav data-act="controls">Controls & wheel setup</button>
@@ -118,6 +119,7 @@
 <div class="panel" id="pause">
   <h2>Paused</h2>
   <button data-nav data-act="resume">Resume</button>
+  <button data-nav data-act="track">Track</button>
   <button data-nav data-act="world">World</button>
   <button data-nav data-act="replay">Replay (last 60 s, drone cams)</button>
   <button data-nav data-act="restart">Restart from the line</button>

@@ -81,7 +81,7 @@ void main() {
     col += shootingStar(q) * dark;
     // the striped sun, low over the horizon
     vec3 sd = normalize(sunD); float sang = acos(clamp(dot(d, sd), -1.0, 1.0)), R = 0.21;
-    float above = e - sd.y;                                     // stripes cut through its lower half
+    float above = e - (sd.y + R * 0.45);                        // stripes cut through its lower part
     float stripes = above < 0.0 ? step(0.38 + 0.5 * clamp(-above / R, 0.0, 1.0), fract(-above * 46.0)) : 1.0;
     vec3 sunC = mix(vec3(1.0, 0.2, 0.55), vec3(1.0, 0.86, 0.3), clamp((above + R) / (2.0 * R), 0.0, 1.0));
     col = mix(col, sunC * 1.3, (1.0 - smoothstep(R - 0.004, R, sang)) * stripes);

@@ -35,6 +35,25 @@
       ],
       start: 2,                             // start/finish near this control point
     },
+    rhythm_park: {
+      name: 'Rhythm Park',
+      width: 15,
+      // a trials-meets-drift park: rhythm bumps, boost strips, two big banked bowls, whoops, a tabletop jump
+      pts: [
+        [0, -160, 0, 0, 9], [0, -60, 0, 0, 9], [0, 40, 0, 0, 9], [0, 130, 0, 0, 8],
+        [25, 200, 1.0, -0.35, 5], [85, 238, 2.0, -0.72, 4], [150, 218, 2.0, -0.72, 4], [182, 160, 1.5, -0.38, 6],   // banked bowl #1
+        [182, 80, 1.0, 0, 9], [180, 0, 0.5, 0, 9], [178, -85, 0, 0, 12],                                          // whoops, then the jump
+        [160, -175, 0, 0, 12], [110, -222, 0.5, -0.55, 5], [50, -240, 0.5, -0.65, 4], [8, -215, 0.2, -0.35, 7],   // banked bowl #2
+      ],
+      start: 1.4,
+      features: [
+        { type: 'rhythm', from: 0.25, to: 0.95, amp: 1.0, wl: 15 },          // rhythm section on the front straight
+        { type: 'boost', from: 2.25, to: 2.45 }, { type: 'boost', from: 2.85, to: 3.05 },   // boost strips into bowl #1
+        { type: 'whoops', from: 8.15, to: 8.95, amp: 0.38, wl: 10 },        // whoops down the back straight
+        { type: 'table', at: 9.55, h: 2.6, ramp: 15, top: 12, land: 24 },     // tabletop jump
+        { type: 'boost', from: 14.35, to: 14.6 },                             // boost out of bowl #2 onto the straight
+      ],
+    },
   };
 
   function Track(key) {
@@ -68,8 +87,29 @@
     for (const p of S) { p.lx = p.tz; p.lz = -p.tx; }
     this.S = S;
     // start position
-    const st = Math.round(cum[L.start * 60] / total * ns) % ns;
+    const sOf = t => cum[Math.min(steps, Math.round(t * 60))];
+    const st = Math.round(sOf(L.start) / total * ns) % ns;
     this.startIndex = st;
+    // features: elevation shapes (rhythm bumps, whoops, tabletop jumps) and boost strips
+    this.pads = []; this.jumps = [];
+    for (const f of L.features || []) {
+      if (f.type === 'boost') { this.pads.push([sOf(f.from), sOf(f.to)]); continue; }
+      if (f.type === 'rhythm' || f.type === 'whoops') {
+        const s0 = sOf(f.from), s1 = sOf(f.to);
+        for (const p of S) if (p.s >= s0 && p.s <= s1) { const u = (p.s - s0) / f.wl, taper = Math.min(1, (p.s - s0) / f.wl, (s1 - p.s) / f.wl); p.e += f.amp * 0.5 * (1 - Math.cos(2 * Math.PI * u)) * Math.max(0, taper); p.bump = 1; }
+      }
+      if (f.type === 'table') {
+        const a = sOf(f.at), r0 = a - f.ramp, t1 = a + f.top, l1 = t1 + f.land;
+        this.jumps.push([r0, l1]);
+        for (const p of S) {
+          let add = 0;
+          if (p.s >= r0 && p.s < a) add = f.h * Math.pow((p.s - r0) / f.ramp, 1.8);              // kicker: steeper at the lip
+          else if (p.s >= a && p.s < t1) add = f.h;                                               // table top
+          else if (p.s >= t1 && p.s < l1) add = f.h * 0.5 * (1 + Math.cos(Math.PI * (p.s - t1) / f.land));   // landing down-ramp
+          p.e += add;
+        }
+      }
+    }
 
     // ---- bake the grid ----
     let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
@@ -164,6 +204,12 @@
     return { d: best - wallD, gx, gz };     // gradient points away from the track
   };
 
+  // on a boost strip? (whole road width, minus a little at the edges)
+  Track.prototype.padAt = function (x, z) {
+    if (!this.pads.length) return false;
+    const q = this._d(x, z); if (q.i < 0 || q.d > this.half - 0.8) return false;
+    const s = this.S[q.i].s; return this.pads.some(([a, b]) => s >= a && s <= b);
+  };
   // nearest centre-line sample (for laps, resets, the minimap)
   Track.prototype.locate = function (x, z, hint) {
     const S = this.S, n = S.length;

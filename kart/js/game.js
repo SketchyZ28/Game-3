@@ -8,14 +8,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22d';
+const BUILD = '2026-12-22e';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings
 const settings = Object.assign({
   units: 'mph', quality: (Input.isTouch ? 'low' : 'high'), assist: 'arcade', boost: true, camera: 0,
-  manual: false, telemetry: false, wheelRatio: 0, minimap: true, world: 'night',
+  manual: false, telemetry: false, wheelRatio: 0, minimap: true, world: 'night', track: 'steez_ring',
 }, Store.get('settings', {}));
 const saveSettings = () => Store.set('settings', settings);
 // assists are separate for controller/keyboard and for phone/tablet. Wheels never get any.
@@ -117,7 +117,8 @@ const texChecker = canvasTex(64, 64, (g, w, h) => { for (let y = 0; y < 8; y++) 
 const texSmoke = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
 
 // ---------------------------------------------------------------- the track
-const track = new Track('steez_ring');
+const padMats = [];
+const track = new Track(Track.LAYOUTS[settings.track] ? settings.track : 'steez_ring');
 const ground = (x, z) => track.ground(x, z);
 const wall = (x, z) => track.wall(x, z);
 function ribbon(off0, off1, cols, y, mat, uvScale, skipBackward) {
@@ -163,9 +164,21 @@ function ribbon(off0, off1, cols, y, mat, uvScale, skipBackward) {
   // gantry
   const gm = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.5, metalness: 0.6 });
   for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7, 0.6), gm); post.position.set(st.x + st.lx * s * (H + 2), track._h(st.x, st.z) + 3.5, st.z + st.lz * s * (H + 2)); post.castShadow = true; scene.add(post); }
-  const banner = canvasTex(512, 64, (g, w, h) => { g.fillStyle = '#11131a'; g.fillRect(0, 0, w, h); g.fillStyle = '#4fc3c7'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.fillText('STEEZ RING', w / 2, 47); g.fillStyle = '#e53935'; g.fillRect(0, h - 6, w, 6); });
+  const banner = canvasTex(512, 64, (g, w, h) => { g.fillStyle = '#11131a'; g.fillRect(0, 0, w, h); g.fillStyle = '#4fc3c7'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.fillText(track.name.toUpperCase(), w / 2, 47); g.fillStyle = '#e53935'; g.fillRect(0, h - 6, w, 6); });
   const beam = new THREE.Mesh(new THREE.BoxGeometry(track.width + 4.6, 1.6, 0.5), [gm, gm, gm, gm, new THREE.MeshStandardMaterial({ map: banner, emissive: 0xffffff, emissiveMap: banner, emissiveIntensity: 0.7 }), new THREE.MeshStandardMaterial({ map: banner, emissive: 0xffffff, emissiveMap: banner, emissiveIntensity: 0.7 })]);
   beam.position.set(st.x, track._h(st.x, st.z) + 6.6, st.z); beam.rotation.y = Math.atan2(st.lx, st.lz) + Math.PI / 2; beam.castShadow = true; scene.add(beam);
+  // boost strips: glowing chevrons that scroll toward the direction of travel
+  for (const [s0, s1] of track.pads) {
+    const S = track.S, pos = [], uv = [], idx = []; let k = 0;
+    for (const p of S) { if (p.s < s0 || p.s > s1) continue;
+      for (const o of [-H + 1.0, H - 1.0]) { const x = p.x + p.lx * o, z = p.z + p.lz * o; pos.push(x, track._h(x, z) + 0.07, z); uv.push(o < 0 ? 0 : 1, (p.s - s0) / 4); }
+      if (k > 0) { const a = (k - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } k++; }
+    const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); gg.setIndex(idx);
+    const tex = canvasTex(128, 128, (c, w, h) => { c.fillStyle = 'rgba(0,0,0,0)'; c.clearRect(0, 0, w, h); c.fillStyle = '#ffb02e'; for (const x0 of [0.18, 0.5, 0.82]) { c.beginPath(); c.moveTo(w * (x0 - 0.13), h * 0.15); c.lineTo(w * x0, h * 0.55); c.lineTo(w * (x0 + 0.13), h * 0.15); c.lineTo(w * (x0 + 0.13), h * 0.45); c.lineTo(w * x0, h * 0.85); c.lineTo(w * (x0 - 0.13), h * 0.45); c.fill(); } });
+    tex.repeat.set(3, 1);
+    const pm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, color: 0xffffff });
+    padMats.push(tex); scene.add(new THREE.Mesh(gg, pm));
+  }
   // tyre walls (skip bits that fold back on themselves inside tight corners)
   const wallMat = new THREE.MeshStandardMaterial({ map: texWall, roughness: 0.8 }); texWall.repeat.set(1, 1);
   for (const side of [1, -1]) {
@@ -549,6 +562,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   Sound.start();
   const a = b.dataset.act;
+  if (a === 'track') { const ks = Object.keys(Track.LAYOUTS); settings.track = ks[(ks.indexOf(settings.track) + 1) % ks.length]; saveSettings(); location.reload(); return; }
   if (a === 'world') { const i = WORLD_KEYS.indexOf(settings.world); setWorld(WORLD_KEYS[(i + 1) % WORLD_KEYS.length]); return; }
   if (a === 'play') { showPanel(null); placeAtStart(); lap.started = false; lap.cur = 0; }
   if (a === 'resume') showPanel(null);
@@ -604,7 +618,7 @@ function buildControls() {
   const pads = Input.pads();
   let html = `<p>Driving with: <b>${lastInp.device}</b>. Whatever you touch last takes over.</p>
     <h3>Keyboard</h3><div class="help">W/↑ gas · S/↓ brake (hold at a stop = reverse) · A/D steer · Space e-brake · X clutch · R reset · C camera · E/Q shift (manual) · T telemetry · Esc pause</div>
-    <h3>Controller</h3><div class="help">Left stick steer · RT gas · LT brake · A or RB e-brake · B clutch · X reset · Y camera · Back telemetry · Start pause</div>
+    <h3>Controller</h3><div class="help">Left stick steer (up/down leans in the air) · RT gas · LT brake · A or RB e-brake · B clutch · X reset · Y camera · Back telemetry · Start pause</div>
     <h3>Phone / tablet</h3><div class="help">Drag the left side to steer, big GAS / BRAKE / E-BRAKE on the right. Or steer by tilting.</div>
     <button data-nav data-act="tilt">${Input.tilt.on ? 'Tilt steering: ON (tap to turn off)' : 'Tilt steering: off (tap to turn on)'}</button>
     <h3>Connected</h3>`;
@@ -661,6 +675,7 @@ function buildSettings() {
     <label>Graphics ${opt('sQual', settings.quality, [['low', 'Low (phones)'], ['high', 'High']])}</label><div class="help">Graphics changes apply after a reload.</div>
     <label class="chk"><input data-nav type="checkbox" id="sTel" ${settings.telemetry ? 'checked' : ''}> Telemetry (wheel loads, camber, jacking...)</label>
     <label class="chk"><input data-nav type="checkbox" id="sMini" ${settings.minimap ? 'checked' : ''}> Minimap</label>
+    <label>Engine sound ${opt('sEng', Sound.cfg.engine, [['vtwin', 'V-twin (lumpy, throaty)'], ['v8', 'V8']])}</label>
     <label>Volume <input data-nav type="range" id="sVol" min="0" max="1" step="0.05" value="${Sound.cfg.vol}"></label>
     <div class="help">Build ${BUILD}</div>`;
   const on = (id, ev, f) => $(id).addEventListener(ev, f);
@@ -672,6 +687,7 @@ function buildSettings() {
   on('sTel', 'change', e => { settings.telemetry = e.target.checked; saveSettings(); });
   on('sMini', 'change', e => { settings.minimap = e.target.checked; saveSettings(); });
   on('sVol', 'input', e => Sound.set('vol', +e.target.value));
+  on('sEng', 'change', e => Sound.set('engine', e.target.value));
 }
 function startWizard() { if (!Input.wizardStart()) { flash('Plug in the wheel and press something on it first'); return; } showPanel('wizard'); }
 
@@ -680,6 +696,8 @@ function onBoost(lvl) { Sound.whoosh(lvl); Haptics.hit('boost'); flash(['', 'BOO
 car.onBoost = onBoost;
 
 // ---------------------------------------------------------------- main loop
+let lastThr = 0, wasOnPad = false, crackleT = 0, popT = 0;
+function firePop(p) { Sound.pop(p); popT = 0.07 + 0.05 * p; }
 let lastT = performance.now(), flipT = 0, prevWall = 0, idxNow = track.startIndex, elapsed = 0;
 function frame(now) {
   requestAnimationFrame(frame);
@@ -733,8 +751,23 @@ function frame(now) {
     const A = assistFor(inp.device);
     const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, clutch: inp.clutch, steerMode: inp.steerMode,
       counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
-    const g0 = car.gear;
+    // in the air: controller stick up/down leans (Throttle Bots style); keyboard / phone lean with gas and brake
+    pin.lean = inp.device === 'pad' ? -inp.lean : (inp.throttle - inp.brake) * 0.7;
+    pin.airAssist = inp.steerMode === 'wheel' ? 0 : 0.8;
+    const g0 = car.gear, wasAir = car.airT, thr0 = lastThr;
     car.update(dt, pin, ground, wall);
+    lastThr = inp.throttle;
+    // boost strips
+    const onPad = track.padAt(car.x[0], car.x[2]);
+    if (onPad && !wasOnPad) { car.boostT = 0.9; car.boostPower = 5600; car.boostLevel = 2; Sound.whoosh(2); Haptics.hit('boost'); }
+    wasOnPad = onPad;
+    // landings
+    if (wasAir > 0.35 && car.airT === 0) { const p = clamp(wasAir / 1.5, 0, 1); Sound.thump(0.4 + 0.6 * p); Haptics.hit('land', p); }
+    // exhaust crackle + flames: lifting off at high revs, upshifts, bouncing off the limiter
+    if (thr0 > 0.6 && inp.throttle < 0.15 && car.rpm > 4300) crackleT = 0.8;
+    if (car.gear > g0 && g0 > 0) firePop(0.9);
+    if (car.rpm > car.P.redline - 120 && inp.throttle > 0.9 && Math.random() < dt * 6) firePop(0.6);
+    if (crackleT > 0) { crackleT -= dt; if (Math.random() < dt * 14) firePop(0.4 + Math.random() * 0.5); }
     if (car.gear !== g0) Haptics.hit('shift');
     record(dt);
     idxNow = updateLap(dt);
@@ -755,7 +788,11 @@ function frame(now) {
     }
     const lvl = car.chargeLevel || 0;
     sparks.forEach((s, j) => { const w = car.W[2 + j]; s.visible = settings.boost && lvl > 0 && car.drift > 0 && w.contact; if (s.visible) { sparkMat.color.setHex(SPARK_COLORS[lvl]); s.position.set(w.cpW[0], w.cpW[1] + 0.15, w.cpW[2]); const k = 0.5 + Math.random() * 0.7; s.scale.set(k, k, 1); } });
-    flames.forEach(f => { f.visible = car.boostT > 0; if (f.visible) { flameMat.color.setHex(SPARK_COLORS[car.boostLevel] || 0x66ccff); const k = 0.4 + Math.random() * 0.35; f.scale.set(k, k, 1); } });
+    popT = Math.max(0, popT - dt);
+    flames.forEach(f => { f.visible = car.boostT > 0 || popT > 0; if (f.visible) {
+      if (car.boostT > 0) { flameMat.color.setHex(SPARK_COLORS[car.boostLevel] || 0x66ccff); const k = 0.45 + Math.random() * 0.35; f.scale.set(k, k, 1); }
+      else { flameMat.color.setHex(Math.random() < 0.5 ? 0xff7a1a : 0xffc24a); const k = 0.35 + Math.random() * 0.5; f.scale.set(k, k * 0.8, 1); } } });
+    padMats.forEach(t => t.offset.y -= dt * 2.2);
     // feedback: wheel FFB + controller rumble
     const kerb = car.W.some(w => w.contact && w.surf === 'kerb' && Math.abs(w.vx || 0) > 3) ? 1 : 0;
     const colT = car.steerTorque / (car.colRatio || 7.5);
@@ -779,6 +816,7 @@ addEventListener('gamepadconnected', e => {
 Input.buildTouch(document.body);
 showPanel('title');
 $('build').textContent = 'build ' + BUILD;
+document.querySelectorAll('[data-act=track]').forEach(b => b.textContent = 'Track: ' + track.name);
 $('title').appendChild($('build'));
 requestAnimationFrame(frame);
 window.__kart = { car: () => car, track, settings };   // for testing in the console

@@ -1,0 +1,772 @@
+// =========================================================
+// GAME.JS - SteezKart: three.js scene, the car, the track, effects, cameras,
+// replays with SteezyDrone-style drone cams, HUD, menus and the garage.
+// Physics lives in physics.js (fixed 360 Hz), the circuit in track.js.
+// =========================================================
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const BUILD = '2026-12-22a';
+const $ = id => document.getElementById(id);
+const DEG = Math.PI / 180;
+
+// ---------------------------------------------------------------- settings
+const settings = Object.assign({
+  units: 'mph', quality: (Input.isTouch ? 'low' : 'high'), assist: 'arcade', boost: true, camera: 0,
+  manual: false, telemetry: false, wheelRatio: 0, minimap: true,
+}, Store.get('settings', {}));
+const saveSettings = () => Store.set('settings', settings);
+const ASSISTS = {
+  arcade: { counterAssist: 1.0, spinAssist: 0.6, slipLimit: 7.5, label: 'Arcade: counter-steer + spin catch + wheelspin limit' },
+  sport: { counterAssist: 0.5, spinAssist: 0.25, slipLimit: 11, label: 'Sport: lighter help' },
+  sim: { counterAssist: 0, spinAssist: 0, slipLimit: 0, label: 'Sim: no help at all' },
+};
+
+// ---------------------------------------------------------------- the setup (garage)
+const GEARBOXES = {
+  stock: { name: 'SteezKart 5-speed', gears: [3.10, 2.20, 1.65, 1.30, 1.04], reverse: 3.0, final: 4.10 },
+  t5: { name: 'Borg-Warner T5 (3rd-gen Camaro)', gears: [2.95, 1.94, 1.34, 1.00, 0.73], reverse: 2.76, final: 3.73 },
+  t56: { name: 'Tremec T56 6-speed', gears: [2.66, 1.78, 1.30, 1.00, 0.80, 0.63], reverse: 2.90, final: 3.73 },
+  drift5: { name: 'Close-ratio drift 5-speed', gears: [2.80, 2.05, 1.60, 1.30, 1.10], reverse: 3.0, final: 4.30 },
+  th400: { name: 'TH400 3-speed', gears: [2.48, 1.48, 1.00], reverse: 2.08, final: 3.73 },
+};
+// [key, label, min, max, step, toDisplay, fromDisplay, unit, group, help]
+const D = { deg: [v => v / DEG, v => v * DEG, '°'], mm: [v => v * 1000, v => v / 1000, ' mm'], pct: [v => v * 100, v => v / 100, '%'], raw: [v => v, v => v, ''] };
+const TUNE = [
+  ['maxSteer', 'Steering lock', 30, 70, 1, 'deg', 'Steering', 'Most road-wheel angle at full lock. Drift cars run 50-65°.'],
+  ['ackermann', 'Ackermann', 0, 100, 5, 'pct', 'Steering', '0% = both fronts turn the same (parallel). Less is better with big lock.'],
+  ['kpi', 'Kingpin inclination (KPI)', 4, 20, 0.5, 'deg', 'Steering', 'Steering axis leaning in at the top. Lifts the car as you steer (jacking) and pulls it back to centre.'],
+  ['caster', 'Caster', 0, 14, 0.5, 'deg', 'Steering', 'Steering axis leaning back. Self-centring, weight and a diagonal weight shift as you steer.'],
+  ['scrub', 'Scrub radius', -20, 80, 1, 'mm', 'Steering', 'How far the contact patch sits outside where the steering axis meets the ground. Big = braking and bumps tug the wheel.'],
+  ['trail', 'Mechanical trail', 0, 80, 1, 'mm', 'Steering', 'How far ahead of the contact patch the steering axis meets the ground. More = stronger self-steer.'],
+  ['camberF', 'Front camber', -8, 2, 0.1, 'deg', 'Alignment', 'Negative = top of the tyre leans in. A few degrees grips better in corners.'],
+  ['camberR', 'Rear camber', -5, 2, 0.1, 'deg', 'Alignment', ''],
+  ['toeF', 'Front toe (per wheel)', -1, 1, 0.05, 'deg', 'Alignment', '+ = toe-in (stable), - = toe-out (sharper turn-in).'],
+  ['toeR', 'Rear toe (per wheel)', -1, 1, 0.05, 'deg', 'Alignment', 'Rear toe-in calms the back end.'],
+  ['freqF', 'Front spring (ride frequency)', 1.0, 3.5, 0.05, 'raw', 'Suspension', 'Hz. Higher = stiffer.'],
+  ['freqR', 'Rear spring (ride frequency)', 1.0, 3.5, 0.05, 'raw', 'Suspension', 'Hz.'],
+  ['zetaBump', 'Bump damping', 0.1, 1.0, 0.02, 'raw', 'Suspension', 'Damping ratio when the spring compresses.'],
+  ['zetaReb', 'Rebound damping', 0.1, 1.2, 0.02, 'raw', 'Suspension', 'Damping ratio when it extends.'],
+  ['arbF', 'Front anti-roll bar', 0, 40000, 500, 'raw', 'Suspension', 'N/m. Stiffer front = more understeer.'],
+  ['arbR', 'Rear anti-roll bar', 0, 40000, 500, 'raw', 'Suspension', 'N/m. Stiffer rear = more oversteer.'],
+  ['muF', 'Front tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', ''],
+  ['muR', 'Rear tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', 'Lower = easier to slide.'],
+  ['brakeTotal', 'Brake strength', 3000, 12000, 100, 'raw', 'Brakes', 'N·m, all four wheels.'],
+  ['brakeBias', 'Brake bias (front)', 40, 85, 1, 'pct', 'Brakes', 'More rear bias rotates the car on corner entry.'],
+  ['handbrake', 'E-brake strength', 500, 8000, 100, 'raw', 'Brakes', 'N·m on the rear axle.'],
+  ['powerMul', 'Engine power', 50, 200, 5, 'pct', 'Engine', ''],
+  ['redline', 'Redline', 6000, 9000, 100, 'raw', 'Engine', 'rpm'],
+];
+const setupDefaults = () => { const P = Physics.DEFAULT; const o = { gearbox: 'stock', gears: GEARBOXES.stock.gears.slice(), reverse: 3.0, final: P.final, powerMul: 1, hbClutch: true }; for (const t of TUNE) if (P[t[0]] != null) o[t[0]] = P[t[0]]; return o; };
+let setup = Object.assign(setupDefaults(), Store.get('setup', {}));
+const saveSetup = () => Store.set('setup', setup);
+function carParams() {
+  const P = {};
+  for (const t of TUNE) if (setup[t[0]] != null && t[0] !== 'powerMul') P[t[0]] = setup[t[0]];
+  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch;
+  P.torque = Physics.DEFAULT.torque.map(([r, t]) => [r * (setup.redline || 7300) / 7300, t * (setup.powerMul || 1)]);
+  P.upRpm = (setup.redline || 7300) - 400; P.downRpm = Math.min(3400, (setup.redline || 7300) * 0.42);
+  P.boost = settings.boost;
+  return P;
+}
+
+// ---------------------------------------------------------------- renderer + scene
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.quality !== 'low', powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, settings.quality === 'high' ? 2 : 1.25));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = settings.quality !== 'low'; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xbfd6ea, 180, 900);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2500);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+// sky dome
+{
+  const g = new THREE.SphereGeometry(2000, 32, 16);
+  const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { top: { value: new THREE.Color(0x3a7bd5) }, bot: { value: new THREE.Color(0xdbe9f5) }, sun: { value: new THREE.Vector3(0.45, 0.6, -0.65).normalize() } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bot; uniform vec3 sun; varying vec3 vP; void main(){ float h = clamp(vP.y*1.6+0.08,0.0,1.0); vec3 c = mix(bot, top, pow(h,0.7)); float s = max(dot(vP,sun),0.0); c += vec3(1.0,0.9,0.7)*(pow(s,600.0)*3.0 + pow(s,8.0)*0.25); gl_FragColor = vec4(c,1.0); }' });
+  scene.add(new THREE.Mesh(g, m));
+}
+const hemi = new THREE.HemisphereLight(0xdfefff, 0x5a7040, 0.9); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.4);
+sun.position.set(90, 120, -130); sun.castShadow = true;
+sun.shadow.mapSize.set(settings.quality === 'high' ? 2048 : 1024, settings.quality === 'high' ? 2048 : 1024);
+const sc = sun.shadow.camera; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 400; sun.shadow.bias = -0.0005;
+scene.add(sun); scene.add(sun.target);
+
+// ---------------------------------------------------------------- procedural textures
+function canvasTex(w, h, draw, repeat) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  if (repeat) t.repeat.set(repeat[0], repeat[1]);
+  return t;
+}
+const noiseFill = (g, w, h, base, amp, n) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let i = 0; i < n; i++) { const v = Math.random() * amp | 0; g.fillStyle = `rgba(${v},${v},${v},0.18)`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2); } };
+const texAsphalt = canvasTex(512, 512, (g, w, h) => { g.fillStyle = '#3b3d41'; g.fillRect(0, 0, w, h); for (let i = 0; i < 60000; i++) { const v = 40 + Math.random() * 60 | 0; g.fillStyle = `rgba(${v},${v},${v + 4},0.5)`; g.fillRect(Math.random() * w, Math.random() * h, 1, 1); } g.fillStyle = 'rgba(240,240,240,0.92)'; g.fillRect(8, 0, 7, h); g.fillRect(w - 15, 0, 7, h); g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(w * 0.3, 0, w * 0.12, h); g.fillRect(w * 0.58, 0, w * 0.12, h); });
+const texKerb = canvasTex(64, 128, (g, w, h) => { g.fillStyle = '#d8262b'; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#f2f2f2'; g.fillRect(0, h / 2, w, h / 2); });
+const texRunoff = canvasTex(128, 128, (g, w, h) => noiseFill(g, w, h, '#55575a', 255, 4000));
+const texWall = canvasTex(128, 64, (g, w, h) => { const cols = ['#e53935', '#f5f5f5', '#1e88e5', '#f5f5f5']; for (let i = 0; i < 4; i++) { g.fillStyle = cols[i]; g.fillRect(i * w / 4, 0, w / 4, h); } g.fillStyle = 'rgba(0,0,0,0.35)'; for (let y = 8; y < h; y += 16) g.fillRect(0, y, w, 3); });
+const texChecker = canvasTex(64, 64, (g, w, h) => { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) % 2 ? '#111' : '#f4f4f4'; g.fillRect(x * 8, y * 8, 8, 8); } });
+const texSmoke = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+
+// ---------------------------------------------------------------- the track
+const track = new Track('steez_ring');
+const ground = (x, z) => track.ground(x, z);
+const wall = (x, z) => track.wall(x, z);
+function ribbon(off0, off1, cols, y, mat, uvScale, skipBackward) {
+  // strip along the centre line between lateral offsets off0..off1 (functions of the sample), following the ground
+  const S = track.S, n = S.length, pos = [], uv = [], idx = [];
+  let vAcc = 0;
+  for (let i = 0; i <= n; i++) {
+    const p = S[i % n];
+    if (i > 0) vAcc += 2 / uvScale;
+    for (let c = 0; c <= cols; c++) {
+      const o = off0(p) + (off1(p) - off0(p)) * c / cols;
+      const x = p.x + p.lx * o, z = p.z + p.lz * o;
+      pos.push(x, track._h(x, z) + y, z); uv.push(c / cols, vAcc);
+    }
+  }
+  for (let i = 0; i < n; i++) for (let c = 0; c < cols; c++) {
+    const a = i * (cols + 1) + c, b = a + cols + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; return m;
+}
+{
+  const H = track.half;
+  // terrain
+  const size = 1400, seg = settings.quality === 'low' ? 200 : 320;
+  const tg = new THREE.PlaneGeometry(size, size, seg, seg); tg.rotateX(-Math.PI / 2);
+  const cx = track.gx0 + track.nx / 2, cz = track.gz0 + track.nz / 2;
+  const p = tg.attributes.position, col = [];
+  const c1 = new THREE.Color(0x5f8f3e), c2 = new THREE.Color(0x7ea64a), c3 = new THREE.Color(0x4b7a33);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) + cx, z = p.getZ(i) + cz;
+    p.setXYZ(i, x, track._h(x, z) - 0.05, z);
+    const n = 0.5 + 0.5 * Math.sin(x * 0.13 + Math.cos(z * 0.11) * 2) * Math.cos(z * 0.07);
+    const c = c1.clone().lerp(c2, n).lerp(c3, Math.max(0, Math.sin(x * 0.031 - z * 0.023)) * 0.5);
+    col.push(c.r, c.g, c.b);
+  }
+  tg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); tg.computeVertexNormals();
+  const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  terrain.receiveShadow = true; scene.add(terrain);
+  // runoff, kerbs, road
+  const runMat = new THREE.MeshStandardMaterial({ map: texRunoff, roughness: 0.9 }); texRunoff.repeat.set(4, 1);
+  scene.add(ribbon(p => H + 1.4, p => H + p.runoff, 3, 0.02, runMat, 10));
+  scene.add(ribbon(p => -H - p.runoff, p => -H - 1.4, 3, 0.02, runMat, 10));
+  const kerbMat = new THREE.MeshStandardMaterial({ map: texKerb, roughness: 0.7 });
+  scene.add(ribbon(p => H, p => H + 1.4, 1, 0.045, kerbMat, 6));
+  scene.add(ribbon(p => -H - 1.4, p => -H, 1, 0.045, kerbMat, 6));
+  const roadMat = new THREE.MeshStandardMaterial({ map: texAsphalt, roughness: 0.82 });
+  scene.add(ribbon(p => -H, p => H, 6, 0.04, roadMat, 18));
+  // start / finish
+  const st = track.S[track.startIndex];
+  const sf = new THREE.Mesh(new THREE.PlaneGeometry(track.width, 2.4), new THREE.MeshStandardMaterial({ map: texChecker, roughness: 0.6 }));
+  texChecker.repeat.set(track.width / 2.4 * 2, 2);
+  sf.rotation.x = -Math.PI / 2; sf.rotation.z = Math.atan2(st.tx, st.tz) ; sf.position.set(st.x, track._h(st.x, st.z) + 0.06, st.z);
+  sf.receiveShadow = true; scene.add(sf);
+  // gantry
+  const gm = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.5, metalness: 0.6 });
+  for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 7, 0.6), gm); post.position.set(st.x + st.lx * s * (H + 2), track._h(st.x, st.z) + 3.5, st.z + st.lz * s * (H + 2)); post.castShadow = true; scene.add(post); }
+  const banner = canvasTex(512, 64, (g, w, h) => { g.fillStyle = '#11131a'; g.fillRect(0, 0, w, h); g.fillStyle = '#4fc3c7'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.fillText('STEEZ RING', w / 2, 47); g.fillStyle = '#e53935'; g.fillRect(0, h - 6, w, 6); });
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(track.width + 4.6, 1.6, 0.5), [gm, gm, gm, gm, new THREE.MeshStandardMaterial({ map: banner }), new THREE.MeshStandardMaterial({ map: banner })]);
+  beam.position.set(st.x, track._h(st.x, st.z) + 6.6, st.z); beam.rotation.y = Math.atan2(st.lx, st.lz) + Math.PI / 2; beam.castShadow = true; scene.add(beam);
+  // tyre walls (skip bits that fold back on themselves inside tight corners)
+  const wallMat = new THREE.MeshStandardMaterial({ map: texWall, roughness: 0.8 }); texWall.repeat.set(1, 1);
+  for (const side of [1, -1]) {
+    const S = track.S, n = S.length, pos = [], uv = [], idx = [];
+    let k = 0, prev = null, u = 0;
+    for (let i = 0; i <= n; i++) {
+      const p = S[i % n], o = side * (H + p.runoff + 0.4);
+      const x = p.x + p.lx * o, z = p.z + p.lz * o, y = track._h(x, z);
+      if (prev) { const d = (x - prev[0]) * p.tx + (z - prev[1]) * p.tz; if (d < 0.2) continue; u += Math.hypot(x - prev[0], z - prev[1]) / 2.5; }
+      pos.push(x, y - 0.2, z, x, y + 1.05, z); uv.push(u, 0, u, 1);
+      if (k > 0) { const a = (k - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      k++; prev = [x, z];
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, wallMat.clone()); m.material.side = THREE.DoubleSide; m.castShadow = true; m.receiveShadow = true; scene.add(m);
+  }
+  // trees + distant hills
+  const nTrees = settings.quality === 'low' ? 260 : 650;
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 2.4, 6), new THREE.MeshStandardMaterial({ color: 0x5b3d24 }), nTrees);
+  const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 6, 7), new THREE.MeshStandardMaterial({ color: 0x2f6b34, roughness: 0.9 }), nTrees);
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3();
+  let placed = 0, tries = 0;
+  while (placed < nTrees && tries < 20000) {
+    tries++;
+    const x = track.gx0 - 150 + Math.random() * (track.nx + 300), z = track.gz0 - 150 + Math.random() * (track.nz + 300);
+    const d = track._d(x, z);
+    if (d.i >= 0 && d.d < H + track.S[d.i].runoff + 7) continue;
+    const y = track._h(x, z), s = 0.7 + Math.random() * 0.8;
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6.28);
+    mtx.compose(new THREE.Vector3(x, y + 1.2 * s, z), q, sc3.set(s, s, s)); trunk.setMatrixAt(placed, mtx);
+    mtx.compose(new THREE.Vector3(x, y + 4.8 * s, z), q, sc3.set(s, s * (0.9 + Math.random() * 0.4), s)); crown.setMatrixAt(placed, mtx);
+    placed++;
+  }
+  trunk.count = crown.count = placed; crown.castShadow = settings.quality === 'high'; scene.add(trunk, crown);
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0x6f8fa8, roughness: 1, flatShading: true });
+  for (let i = 0; i < 26; i++) {
+    const a = i / 26 * Math.PI * 2 + Math.random() * 0.1, r = 820 + Math.random() * 200, h = 80 + Math.random() * 140;
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(160 + Math.random() * 120, h, 6), hillMat);
+    hill.position.set(cx + Math.cos(a) * r, h / 2 - 10, cz + Math.sin(a) * r); scene.add(hill);
+  }
+  // grandstand by the straight
+  const gs = new THREE.Mesh(new THREE.BoxGeometry(6, 5, 60), new THREE.MeshStandardMaterial({ color: 0x8a9099 }));
+  const gp = track.S[(track.startIndex + track.S.length - 12) % track.S.length];
+  gs.position.set(gp.x - gp.lx * (H + gp.runoff + 8), track._h(gp.x, gp.z) + 2.5, gp.z - gp.lz * (H + gp.runoff + 8)); gs.rotation.y = Math.atan2(gp.tx, gp.tz);
+  gs.castShadow = true; scene.add(gs);
+}
+
+// ---------------------------------------------------------------- the car
+let car = new Physics.Car(carParams());
+function placeAtStart() { const i = track.startIndex, p = track.S[(i - 6 + track.S.length) % track.S.length]; car.reset([p.x, track._h(p.x, p.z) + 0.05, p.z], track.heading(i)); }
+placeAtStart();
+const carRoot = new THREE.Group(); scene.add(carRoot);
+const wheelNodes = [], caliperNodes = [];
+const CORNERS = ['Front_Left', 'Front_Right', 'Rear_Left', 'Rear_Right'];
+let modelReady = false;
+new GLTFLoader().load('assets/steezkart.glb', gltf => {
+  const m = gltf.scene;
+  m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const mt of mats) { if (mt.name === 'Paint') { mt.metalness = 0.15; mt.roughness = 0.28; mt.envMapIntensity = 1.1; } if (mt.name === 'Glass') { mt.metalness = 0.2; mt.roughness = 0.05; } } } });
+  carRoot.add(m);
+  CORNERS.forEach((c, i) => { wheelNodes[i] = m.getObjectByName('Wheel_' + c); caliperNodes[i] = m.getObjectByName('BrakeCaliper_' + c); });
+  modelReady = true;
+  $('loading').style.display = 'none';
+}, undefined, e => { $('loading').textContent = 'Could not load the car model: ' + e.message; });
+
+// drive the model from the physics state (works for live driving and replays)
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _v = new THREE.Vector3();
+function applyPose(pose) {
+  // pose: { x:[3], q:[4], wheels:[{L, off:[3], steer, toe, camber, spin}] }
+  const Pc = car.P.com;
+  _q.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
+  _v.set(-Pc[0], -Pc[1], -Pc[2]).applyQuaternion(_q);
+  carRoot.position.set(pose.x[0] + _v.x, pose.x[1] + _v.y, pose.x[2] + _v.z);
+  carRoot.quaternion.copy(_q);
+  if (!modelReady) return;
+  for (let i = 0; i < 4; i++) {
+    const W = car.W[i], s = pose.wheels[i], wn = wheelNodes[i], cn = caliperNodes[i]; if (!wn) continue;
+    const hub = [W.mount[0] + s.off[0], W.mount[1] - s.L + s.off[1], W.mount[2] + s.off[2]];
+    wn.position.set(hub[0], hub[1], hub[2]); if (cn) cn.position.copy(wn.position);
+    // steer about the kingpin (front) / toe (rear), then camber about the wheel's heading, spin about the axle
+    const ax = W.front ? W.kAxis : [0, 1, 0];
+    _q2.setFromAxisAngle(_v.set(ax[0], ax[1], ax[2]), s.steer + s.toe);
+    const wf = _v.set(0, 0, 1).applyQuaternion(_q2).clone();
+    _q3.setFromAxisAngle(wf, -W.side * s.camber).multiply(_q2);
+    if (cn) cn.quaternion.copy(_q3);
+    _q2.setFromAxisAngle(_v.set(1, 0, 0), s.spin);
+    wn.quaternion.copy(_q3).multiply(_q2);
+  }
+}
+function livePose() {
+  return { x: car.x.slice(), q: car.q.slice(), wheels: car.W.map(w => ({ L: w.L, off: w.offset.slice(), steer: w.front ? w.steer : 0, toe: -w.side * (w.front ? car.P.toeF : car.P.toeR), camber: w.camberB || 0, spin: w.spin % (Math.PI * 2) })) };
+}
+
+// ---------------------------------------------------------------- effects: smoke, sparks, flames, skids
+const SMOKE_N = settings.quality === 'low' ? 160 : 420;
+const smokeGeo = new THREE.BufferGeometry();
+const smokePos = new Float32Array(SMOKE_N * 3), smokeSize = new Float32Array(SMOKE_N), smokeAlpha = new Float32Array(SMOKE_N);
+smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3)); smokeGeo.setAttribute('size', new THREE.BufferAttribute(smokeSize, 1)); smokeGeo.setAttribute('alpha', new THREE.BufferAttribute(smokeAlpha, 1));
+const smokeMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { map: { value: texSmoke }, scale: { value: 400 } },
+  vertexShader: 'attribute float size; attribute float alpha; varying float vA; uniform float scale; void main(){ vA = alpha; vec4 mv = modelViewMatrix*vec4(position,1.0); gl_PointSize = size*scale/(-mv.z); gl_Position = projectionMatrix*mv; }',
+  fragmentShader: 'uniform sampler2D map; varying float vA; void main(){ vec4 t = texture2D(map, gl_PointCoord); gl_FragColor = vec4(vec3(0.92), t.a*vA); }' });
+const smokePts = new THREE.Points(smokeGeo, smokeMat); smokePts.frustumCulled = false; scene.add(smokePts);
+const smoke = []; for (let i = 0; i < SMOKE_N; i++) smoke.push({ life: 0, p: [0, 0, 0], v: [0, 0, 0], s: 1 });
+let smokeHead = 0;
+function emitSmoke(p, v, s) { const sp = smoke[smokeHead]; smokeHead = (smokeHead + 1) % SMOKE_N; sp.life = 1; sp.p = p.slice(); sp.v = [v[0] * 0.3 + (Math.random() - 0.5), 0.6 + Math.random() * 0.8, v[2] * 0.3 + (Math.random() - 0.5)]; sp.s = s; }
+function updateSmoke(dt) {
+  for (let i = 0; i < SMOKE_N; i++) {
+    const sp = smoke[i];
+    if (sp.life > 0) { sp.life -= dt * 0.55; sp.p[0] += sp.v[0] * dt; sp.p[1] += sp.v[1] * dt; sp.p[2] += sp.v[2] * dt; sp.v[0] *= 0.97; sp.v[2] *= 0.97; }
+    smokePos[i * 3] = sp.p[0]; smokePos[i * 3 + 1] = sp.p[1]; smokePos[i * 3 + 2] = sp.p[2];
+    smokeSize[i] = sp.s * (1.5 + (1 - sp.life) * 4.5); smokeAlpha[i] = Math.max(0, sp.life) * 0.45;
+  }
+  smokeGeo.attributes.position.needsUpdate = smokeGeo.attributes.size.needsUpdate = smokeGeo.attributes.alpha.needsUpdate = true;
+}
+// drift sparks (the boost charge colour) + exhaust flames on boost
+const SPARK_COLORS = [0xffffff, 0x4fc3ff, 0xff9d2e, 0xff4fd8];
+const sparkMat = new THREE.SpriteMaterial({ map: texSmoke, color: 0x4fc3ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+const sparks = [0, 1].map(() => { const s = new THREE.Sprite(sparkMat); s.scale.set(0.9, 0.9, 1); s.visible = false; scene.add(s); return s; });
+const flameMat = new THREE.SpriteMaterial({ map: texSmoke, color: 0x66ccff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+const flames = [0, 1].map(() => { const s = new THREE.Sprite(flameMat); s.visible = false; carRoot.add(s); return s; });
+flames[0].position.set(-0.43, 0.235, -2.12); flames[1].position.set(-0.31, 0.235, -2.12);
+// skid marks
+const SKID_N = 2400;
+const skidPos = new Float32Array(SKID_N * 4 * 3), skidA = new Float32Array(SKID_N * 4);
+const skidGeo = new THREE.BufferGeometry();
+skidGeo.setAttribute('position', new THREE.BufferAttribute(skidPos, 3)); skidGeo.setAttribute('alpha', new THREE.BufferAttribute(skidA, 1));
+{ const idx = new Uint32Array(SKID_N * 6); for (let i = 0; i < SKID_N; i++) { const a = i * 4; idx.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], i * 6); } skidGeo.setIndex(new THREE.BufferAttribute(idx, 1)); }
+const skidMesh = new THREE.Mesh(skidGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4,
+  vertexShader: 'attribute float alpha; varying float vA; void main(){ vA = alpha; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: 'varying float vA; void main(){ gl_FragColor = vec4(0.05,0.05,0.05,vA*0.55); }' }));
+skidMesh.frustumCulled = false; scene.add(skidMesh);
+let skidHead = 0; const skidLast = [null, null, null, null];
+function addSkid(i, p, side, a) {
+  const l = skidLast[i];
+  if (l && Math.hypot(p[0] - l.p[0], p[2] - l.p[2]) < 0.35) return;
+  if (l && Math.hypot(p[0] - l.p[0], p[2] - l.p[2]) < 3) {
+    const k = skidHead; skidHead = (skidHead + 1) % SKID_N;
+    const w = 0.16, put = (j, q, s) => { skidPos.set([q[0] + s[0] * w, q[1] + 0.05, q[2] + s[2] * w], (k * 4 + j) * 3); };
+    put(0, l.p, l.s.map(v => -v)); put(1, l.p, l.s); put(2, p, side.map(v => -v)); put(3, p, side);
+    skidA.fill(Math.min(1, a), k * 4, k * 4 + 4);
+    skidGeo.attributes.position.needsUpdate = skidGeo.attributes.alpha.needsUpdate = true;
+  }
+  skidLast[i] = { p: p.slice(), s: side.slice() };
+}
+
+// ---------------------------------------------------------------- drones (ported from SteezyDrone)
+// follow presets: back, side (+ = right), up, fov  (same numbers as SteezyDrone's car-relative presets)
+const FOLLOW = [
+  { name: 'Rear 3/4 Chase', back: 8.5, side: 2.6, up: 2.5, fov: 58 },
+  { name: 'Low Bumper Chase', back: 5.2, side: 0, up: 1.05, fov: 66 },
+  { name: 'Tandem Side Door', back: -1.2, side: 5.4, up: 1.45, fov: 52 },
+  { name: 'Front Reverse Lead', back: -7.8, side: -2.4, up: 1.85, fov: 50 },
+  { name: 'High Helicopter', back: 12.5, side: 4.2, up: 9.5, fov: 48 },
+  { name: 'Low Front Fender', back: -3.4, side: 2.9, up: 0.65, fov: 62 },
+];
+function flatLook(q) { const f = Physics.Q.rot(q, [0, 0, 1]); const l = Math.hypot(f[0], f[2]) || 1; return [f[0] / l, 0, f[2] / l]; }
+function droneDesired(pose, cfg) {
+  const f = flatLook(pose.q), right = [-f[2], 0, f[0]];           // world right of the car (car x = left)
+  return [pose.x[0] - f[0] * cfg.back + right[0] * cfg.side, pose.x[1] + cfg.up, pose.x[2] - f[2] * cfg.back + right[2] * cfg.side];
+}
+// SteezyDrone's steerTo: chase the target with the car's velocity fed forward, capped relative speed, smoothed
+function steerTo(d, target, baseVel, dt, maxRel) {
+  let rel = [(target[0] - d.pos[0]) * 2.2, (target[1] - d.pos[1]) * 2.2, (target[2] - d.pos[2]) * 2.2];
+  const rl = Math.hypot(rel[0], rel[1], rel[2]); if (rl > maxRel) rel = rel.map(v => v * maxRel / rl);
+  const k = Math.min(1, dt * 3.5), want = [baseVel[0] + rel[0], baseVel[1] + rel[1], baseVel[2] + rel[2]];
+  const old = d.vel.slice();
+  d.vel = d.vel.map((v, i) => v + (want[i] - v) * k);
+  d.pos = d.pos.map((v, i) => v + d.vel[i] * dt);
+  // tilt like a real quad: lean into the acceleration
+  d.acc = d.vel.map((v, i) => (v - old[i]) / Math.max(dt, 1e-4));
+}
+// a small quad drone model for the escorts
+function makeDroneMesh() {
+  const g = new THREE.Group(), body = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.4, metalness: 0.5 }), acc = new THREE.MeshStandardMaterial({ color: 0x4fc3c7, emissive: 0x1a6a70 });
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.36), body));
+  const props = [];
+  for (const [x, z] of [[0.22, 0.22], [-0.22, 0.22], [0.22, -0.22], [-0.22, -0.22]]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.34), body); arm.position.set(x / 2, 0, z / 2); arm.rotation.y = Math.atan2(x, z); g.add(arm);
+    const pr = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.006, 16), new THREE.MeshBasicMaterial({ color: 0x9aa4b0, transparent: true, opacity: 0.35 })); pr.position.set(x, 0.05, z); g.add(pr); props.push(pr);
+  }
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), acc); led.position.set(0, 0.02, 0.19); g.add(led);
+  g.scale.setScalar(1.6); g.userData.props = props;
+  return g;
+}
+const escorts = [0, 1].map(i => ({ mesh: makeDroneMesh(), pos: [0, 5, 0], vel: [0, 0, 0], acc: [0, 0, 0], seed: i * 1.7 }));
+escorts.forEach(e => { e.mesh.visible = false; scene.add(e.mesh); });
+function escortTarget(i, pose, t) {
+  const f = flatLook(pose.q), right = [-f[2], 0, f[0]], bob = Math.sin(t * 1.3 + escorts[i].seed) * 0.25;
+  if (i === 0) { const a = t * 0.45, r = 7.0; return [pose.x[0] + Math.cos(a) * r, pose.x[1] + 3.2 + bob, pose.x[2] + Math.sin(a) * r]; }   // orbit
+  const side = 2.5, back = 7.7, up = 3.1 + bob;                                                                                               // chase swarm slot
+  return [pose.x[0] - f[0] * back + right[0] * side, pose.x[1] + up, pose.x[2] - f[2] * back + right[2] * side];
+}
+
+// ---------------------------------------------------------------- replay buffer (last 60 s at 30 Hz)
+const REC_HZ = 30, REC_MAX = REC_HZ * 60;
+let rec = [], recT = 0;
+function record(dt) {
+  recT += dt; if (recT < 1 / REC_HZ) return; recT -= 1 / REC_HZ;
+  const p = livePose(); p.v = car.v.slice(); p.rpm = car.rpm; p.thr = lastInp.throttle; p.slip = car.W[2].slipVel; p.boost = car.boostT > 0 ? car.boostLevel : 0; p.chg = car.chargeLevel || 0;
+  p.cp = car.W.map(w => w.cpW.slice()); p.sv = car.W.map(w => w.slipVel); p.ls = car.W.map(w => { const s = car.dirWorld(w.wsB || [1, 0, 0]); return [s[0], s[1], s[2]]; });
+  rec.push(p); if (rec.length > REC_MAX) rec.shift();
+}
+const replay = { on: false, t: 0, speed: 1, cam: 0, paused: false, drone: { pos: [0, 0, 0], vel: [0, 0, 0], acc: [0, 0, 0] } };
+const REPLAY_CAMS = ['Drone: Rear 3/4 Chase', 'Drone: Low Bumper Chase', 'Drone: Tandem Side Door', 'Drone: Front Reverse Lead', 'Drone: High Helicopter', 'Drone: Low Front Fender', 'Ride the orbit drone', 'Ride the chase drone', 'Trackside TV'];
+function replayPose(t) {
+  const f = t * REC_HZ, i = Math.floor(f), a = rec[Math.max(0, Math.min(rec.length - 1, i))], b = rec[Math.max(0, Math.min(rec.length - 1, i + 1))], u = f - i;
+  const L = (x, y) => x + (y - x) * u;
+  const qa = new THREE.Quaternion(...a.q), qb = new THREE.Quaternion(...b.q); qa.slerp(qb, u);
+  return { x: a.x.map((v, k) => L(v, b.x[k])), q: [qa.x, qa.y, qa.z, qa.w], v: a.v.map((v, k) => L(v, b.v[k])),
+    wheels: a.wheels.map((w, k) => ({ L: L(w.L, b.wheels[k].L), off: w.off.map((v, j) => L(v, b.wheels[k].off[j])), steer: L(w.steer, b.wheels[k].steer), toe: w.toe, camber: L(w.camber, b.wheels[k].camber), spin: w.spin + angDiff(w.spin, b.wheels[k].spin) * u })),
+    rpm: L(a.rpm, b.rpm), thr: a.thr, slip: a.slip, boost: a.boost, chg: a.chg, cp: a.cp, sv: a.sv, ls: a.ls };
+}
+const angDiff = (a, b) => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
+function startReplay() {
+  if (rec.length < REC_HZ * 2) { showPanel(null); flash('Drive a little first, then replay'); return; }
+  replay.on = true; replay.t = 0; replay.paused = false; replay.speed = 1;
+  const p = replayPose(0); replay.drone.pos = droneDesired(p, FOLLOW[0]); replay.drone.vel = [0, 0, 0];
+  escorts.forEach((e, i) => { e.pos = escortTarget(i, p, 0); e.vel = [0, 0, 0]; e.mesh.visible = true; });
+  showPanel(null); $('replayBar').style.display = 'flex'; $('hud').style.display = 'none'; Input.showTouch(false);
+}
+function stopReplay() { replay.on = false; escorts.forEach(e => e.mesh.visible = false); $('replayBar').style.display = 'none'; $('hud').style.display = ''; Input.showTouch(Input.isTouch); skidLast.fill(null); }
+
+// ---------------------------------------------------------------- camera
+const CAMS = ['Chase', 'Far chase', 'Bumper', 'Hood', 'Drone chase'];
+const camState = { pos: new THREE.Vector3(), look: new THREE.Vector3(), init: false, drone: { pos: [0, 0, 0], vel: [0, 0, 0], acc: [0, 0, 0] } };
+function updateCamera(dt, pose) {
+  const p = new THREE.Vector3(...pose.x), q = new THREE.Quaternion(...pose.q);
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q), vel = new THREE.Vector3(...(pose.v || car.v));
+  const spd = vel.length();
+  const flatF = new THREE.Vector3(fwd.x, 0, fwd.z).normalize();
+  // chase cams look along a blend of the car's nose and where it's going, so drifts stay framed
+  const dir = spd > 3 ? flatF.clone().lerp(new THREE.Vector3(vel.x, 0, vel.z).normalize(), 0.45).normalize() : flatF;
+  let want, look, fov = 62 + Math.min(14, spd * 0.25) + (car.boostT > 0 && !replay.on ? 8 : 0);
+  const mode = settings.camera;
+  if (mode === 0 || mode === 1) {
+    const back = mode === 0 ? 6.4 : 9.5, up = mode === 0 ? 2.3 : 3.6;
+    want = p.clone().addScaledVector(dir, -back).add(new THREE.Vector3(0, up, 0));
+    look = p.clone().addScaledVector(dir, 3).add(new THREE.Vector3(0, 0.6, 0));
+    if (!camState.init) { camState.pos.copy(want); camState.look.copy(look); camState.init = true; }
+    camState.pos.lerp(want, 1 - Math.exp(-dt * 7)); camState.look.lerp(look, 1 - Math.exp(-dt * 12));
+    const gh = track._h(camState.pos.x, camState.pos.z) + 0.6; if (camState.pos.y < gh) camState.pos.y = gh;
+    camera.position.copy(camState.pos); camera.lookAt(camState.look);
+  } else if (mode === 2 || mode === 3) {
+    const lp = mode === 2 ? new THREE.Vector3(0, 0.75, 2.05) : new THREE.Vector3(0, 1.25, 0.9);
+    lp.sub(new THREE.Vector3(...car.P.com)).applyQuaternion(q).add(p);
+    camera.position.copy(lp); camera.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+    fov = 72; camState.init = false;
+  } else {
+    const d = camState.drone, tgt = droneDesired(pose, FOLLOW[0]);
+    if (!camState.init) { d.pos = tgt.slice(); d.vel = [0, 0, 0]; camState.init = true; }
+    steerTo(d, tgt, pose.v || car.v, dt, 18);
+    camera.position.set(...d.pos); camera.lookAt(p.x, p.y + 0.5, p.z);
+    camera.rotateZ(clamp(-(d.acc[0] * fwd.z - d.acc[2] * fwd.x) * 0.004, -0.15, 0.15));   // a little drone bank
+    fov = FOLLOW[0].fov;
+  }
+  camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
+}
+function updateReplayCamera(dt, pose, t) {
+  const p = pose.x, cam = replay.cam;
+  escorts.forEach((e, i) => {
+    steerTo(e, escortTarget(i, pose, t), pose.v, dt, 16);
+    e.mesh.position.set(...e.pos);
+    const tilt = new THREE.Euler(clamp(e.acc[2] * 0.03, -0.5, 0.5), Math.atan2(p[0] - e.pos[0], p[2] - e.pos[2]), clamp(-e.acc[0] * 0.03, -0.5, 0.5), 'YXZ');
+    e.mesh.rotation.copy(tilt);
+    e.mesh.userData.props.forEach(pr => pr.rotation.y += dt * 60);
+  });
+  if (cam < 6) {
+    const cfg = FOLLOW[cam], d = replay.drone;
+    steerTo(d, droneDesired(pose, cfg), pose.v, dt, 18);
+    camera.position.set(...d.pos); camera.lookAt(p[0], p[1] + 0.4, p[2]);
+    camera.fov = cfg.fov;
+  } else if (cam === 6 || cam === 7) {
+    const e = escorts[cam - 6]; e.mesh.visible = false;
+    camera.position.set(...e.pos); camera.lookAt(p[0], p[1] + 0.4, p[2]); camera.fov = 55;
+  } else {
+    // trackside: the nearest of a ring of fixed cameras along the circuit
+    const i = track.locate(p[0], p[2], replay.lastIdx); replay.lastIdx = i;
+    const ci = Math.round(i / 45) * 45 % track.S.length, s = track.S[ci], side = (Math.floor(ci / 45) % 2) ? 1 : -1;
+    const off = track.half + s.runoff + 3;
+    camera.position.set(s.x + s.lx * off * side, track._h(s.x, s.z) + 3.5, s.z + s.lz * off * side);
+    camera.lookAt(p[0], p[1] + 0.4, p[2]);
+    const dist = Math.hypot(p[0] - camera.position.x, p[2] - camera.position.z); camera.fov = clamp(1600 / Math.max(dist, 8), 12, 60);
+  }
+  if (cam !== 6) escorts[0].mesh.visible = true; if (cam !== 7) escorts[1].mesh.visible = true;
+  camera.updateProjectionMatrix();
+}
+
+// ---------------------------------------------------------------- laps
+const lap = { idx: track.startIndex, progress: 0, cur: 0, last: null, best: Store.get('best.' + track.name, null), started: false, cps: 0, prevIdx: track.startIndex };
+function updateLap(dt) {
+  const n = track.S.length, i = track.locate(car.x[0], car.x[2], lap.prevIdx);
+  const step = (i - lap.prevIdx + n) % n;
+  if (step < n / 2) lap.progress += step; else lap.progress -= (n - step);
+  lap.prevIdx = i;
+  if (lap.started) lap.cur += dt;
+  // crossed the start line going forwards
+  const rel = (i - track.startIndex + n) % n, prel = (i - step - track.startIndex + n) % n;
+  if (step > 0 && step < n / 2 && prel > n - 20 && rel < 20) {
+    if (lap.started && lap.progress > n * 0.9) {
+      lap.last = lap.cur;
+      if (lap.best == null || lap.cur < lap.best) { lap.best = lap.cur; Store.set('best.' + track.name, lap.best); flash('NEW BEST LAP ' + fmtTime(lap.cur)); }
+      else flash('LAP ' + fmtTime(lap.cur));
+    }
+    lap.started = true; lap.cur = 0; lap.progress = 0;
+  }
+  return i;
+}
+let flashT = 0;
+function flash(txt) { const el = $('flash'); el.textContent = txt; el.style.opacity = 1; flashT = 2.2; }
+
+// ---------------------------------------------------------------- minimap
+const mini = $('minimap'), mctx = mini.getContext('2d');
+function drawMinimap(i) {
+  if (!settings.minimap) { mini.style.display = 'none'; return; } mini.style.display = '';
+  const w = mini.width, h = mini.height; mctx.clearRect(0, 0, w, h);
+  const S = track.S; let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const p of S) { a = Math.min(a, p.x); b = Math.max(b, p.x); c = Math.min(c, p.z); d = Math.max(d, p.z); }
+  const sc = Math.min((w - 16) / (b - a), (h - 16) / (d - c)), ox = (w - (b - a) * sc) / 2, oz = (h - (d - c) * sc) / 2;
+  const X = x => w - (ox + (x - a) * sc), Z = z => h - (oz + (z - c) * sc);
+  mctx.lineWidth = 5; mctx.strokeStyle = 'rgba(255,255,255,0.75)'; mctx.beginPath();
+  S.forEach((p, k) => k ? mctx.lineTo(X(p.x), Z(p.z)) : mctx.moveTo(X(p.x), Z(p.z))); mctx.closePath(); mctx.stroke();
+  const st = S[track.startIndex]; mctx.fillStyle = '#e53935'; mctx.fillRect(X(st.x) - 3, Z(st.z) - 3, 6, 6);
+  mctx.fillStyle = '#4fc3c7'; mctx.beginPath(); mctx.arc(X(car.x[0]), Z(car.x[2]), 5, 0, 7); mctx.fill();
+}
+
+// ---------------------------------------------------------------- HUD
+function speedText(ms) { return settings.units === 'mph' ? [Math.round(Math.abs(ms) * 2.23694), 'MPH'] : [Math.round(Math.abs(ms) * 3.6), 'KM/H']; }
+let lastInp = { throttle: 0 };
+function updateHUD(dt) {
+  const [sp, u] = speedText(car.speed());
+  $('spd').textContent = sp; $('spdU').textContent = u;
+  $('gear').textContent = car.gear === -1 ? 'R' : car.clutchIn ? 'N' : car.gear;
+  $('rpmBar').style.width = clamp(car.rpm / car.P.redline, 0, 1) * 100 + '%';
+  $('rpmBar').style.background = car.rpm > car.P.redline - 400 ? '#ff5252' : '#4fc3c7';
+  $('lapCur').textContent = lap.started ? fmtTime(lap.cur) : 'cross the line';
+  $('lapBest').textContent = fmtTime(lap.best); $('lapLast').textContent = fmtTime(lap.last);
+  // drift charge meter
+  const ch = car.boostCharge || 0, lvl = car.chargeLevel || 0;
+  $('drift').style.display = settings.boost ? '' : 'none';
+  $('driftFill').style.width = clamp(ch / 4.2, 0, 1) * 100 + '%';
+  $('driftFill').style.background = ['#9e9e9e', '#4fc3ff', '#ff9d2e', '#ff4fd8'][lvl];
+  $('driftAng').textContent = car.drift ? Math.round(car.drift / DEG) + '°' : '';
+  // steering feel meter: real kingpin torque
+  const ft = clamp(car.steerTorque / 450, -1, 1);
+  $('ffbFill').style.left = (50 + Math.min(0, -ft) * 50) + '%'; $('ffbFill').style.width = Math.abs(ft) * 50 + '%';
+  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (settings.manual ? ' · manual' : '') + ' · ' + settings.assist;
+  if (flashT > 0) { flashT -= dt; if (flashT <= 0) $('flash').style.opacity = 0; }
+  if (settings.telemetry) {
+    const W = car.W;
+    const row = (lab, f) => `<tr><td>${lab}</td>${W.map(f).map(v => `<td>${v}</td>`).join('')}</tr>`;
+    $('telem').style.display = 'block';
+    $('telem').innerHTML = `<table><tr><td></td><td>FL</td><td>FR</td><td>RL</td><td>RR</td></tr>
+      ${row('load N', w => w.Fz.toFixed(0))}${row('susp mm', w => ((w.Ls - w.L) * 1000).toFixed(0))}${row('steer °', w => (w.steer / DEG).toFixed(1))}
+      ${row('camber °', w => ((w.leanG || 0) * w.side * -1 / DEG).toFixed(1))}${row('slip m/s', w => (w.slipVel || 0).toFixed(1))}${row('grip', w => w.surf)}</table>
+      <div>kingpin torque ${car.steerTorque.toFixed(0)} N·m · jacking (hub drop) ${(car.jack * 1000).toFixed(1)} mm · slide ${(car.slipAngle / DEG).toFixed(0)}° · ${car.rpm.toFixed(0)} rpm</div>`;
+  } else $('telem').style.display = 'none';
+}
+
+// ---------------------------------------------------------------- menus
+const panels = ['title', 'pause', 'garage', 'controls', 'settingsP', 'wizard'];
+let panel = 'title';
+function showPanel(p) {
+  panel = p; for (const id of panels) $(id).style.display = id === p ? 'flex' : 'none';
+  Sound.pause(!!p && p !== 'title');
+  if (p) { const f = $(p).querySelector('[data-nav]'); if (f) f.focus(); }
+  Input.showTouch(!p && Input.isTouch && !replay.on);
+}
+function navMove(d) {
+  if (!panel) return; const els = Array.from($(panel).querySelectorAll('[data-nav]')).filter(e => e.offsetParent);
+  let i = els.indexOf(document.activeElement); i = (i + d + els.length) % els.length; els[i] && els[i].focus(); els[i] && els[i].scrollIntoView({ block: 'nearest' });
+}
+function navAdjust(d) { const el = document.activeElement; if (el && el.type === 'range') { el.value = +el.value + d * (+el.step || 1); el.dispatchEvent(new Event('input')); } else if (el && el.tagName === 'SELECT') { el.selectedIndex = clamp(el.selectedIndex + d, 0, el.options.length - 1); el.dispatchEvent(new Event('change')); } }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  Sound.start();
+  const a = b.dataset.act;
+  if (a === 'play') { showPanel(null); placeAtStart(); lap.started = false; lap.cur = 0; }
+  if (a === 'resume') showPanel(null);
+  if (a === 'restart') { showPanel(null); rebuildCar(); placeAtStart(); lap.started = false; }
+  if (a === 'garage') { buildGarage(); showPanel('garage'); }
+  if (a === 'controls') { buildControls(); showPanel('controls'); }
+  if (a === 'settings') { buildSettings(); showPanel('settingsP'); }
+  if (a === 'back') showPanel(car.started ? 'pause' : 'title');
+  if (a === 'replay') startReplay();
+  if (a === 'garageApply') { saveSetup(); rebuildCar(true); showPanel(car.started ? 'pause' : 'title'); }
+  if (a === 'garageReset') { setup = setupDefaults(); buildGarage(); }
+  if (a === 'wizard') startWizard(b.dataset.pad);
+  if (a === 'wizCancel') { Input.wizardCancel(); buildControls(); showPanel('controls'); }
+  if (a === 'wizSkip') Input.wizardSkip();
+  if (a === 'ffb') FFB.connect().then(() => buildControls());
+  if (a === 'tilt') { (Input.tilt.on ? (Input.tiltOff(), Promise.resolve()) : Input.tiltEnable()).then(() => buildControls()); }
+  if (a === 'rpPlay') replay.paused = !replay.paused;
+  if (a === 'rpSlow') replay.speed = replay.speed === 1 ? 0.35 : replay.speed === 0.35 ? 0.1 : 1;
+  if (a === 'rpCam') replay.cam = (replay.cam + 1) % REPLAY_CAMS.length;
+  if (a === 'rpBack') replay.t = Math.max(0, replay.t - 5);
+  if (a === 'rpExit') { stopReplay(); showPanel('pause'); }
+});
+function rebuildCar(keepPlace) {
+  const x = car.x.slice(), q = car.q.slice(), v = car.v.slice(), started = car.started;
+  car = new Physics.Car(carParams()); car.started = started; car.onBoost = onBoost;
+  if (keepPlace) { const i = track.locate(x[0], x[2]); const p = track.S[i]; car.reset([p.x, track._h(p.x, p.z) + 0.05, p.z], track.heading(i)); }
+  void q; void v;
+}
+function fmtVal(t, v) { const d = D[t[5]]; const x = d[0](v); return (Math.abs(x) >= 100 ? x.toFixed(0) : x.toFixed(t[4] < 0.1 ? 2 : t[4] < 1 ? 1 : 0)) + d[2]; }
+function buildGarage() {
+  const el = $('garageBody'); let html = '', grp = '';
+  // gearbox
+  html += `<h3>Transmission</h3><label>Gearbox <select data-nav id="gbSel">${Object.entries(GEARBOXES).map(([k, g]) => `<option value="${k}" ${setup.gearbox === k ? 'selected' : ''}>${g.name}</option>`).join('')}<option value="custom" ${setup.gearbox === 'custom' ? 'selected' : ''}>Custom</option></select></label>
+    <label>Gear ratios <input data-nav id="gbRatios" type="text" value="${setup.gears.join(', ')}"></label>
+    <label>Final drive <input data-nav id="gbFinal" type="number" step="0.01" value="${setup.final}"></label>
+    <label class="chk"><input data-nav type="checkbox" id="hbClutch" ${setup.hbClutch ? 'checked' : ''}> Clutch in with the e-brake</label>
+    <div class="help" id="gbInfo"></div>`;
+  for (const t of TUNE) {
+    if (t[6] !== grp) { grp = t[6]; html += `<h3>${grp}</h3>`; }
+    const d = D[t[5]], v = setup[t[0]] != null ? setup[t[0]] : (t[0] === 'powerMul' ? 1 : Physics.DEFAULT[t[0]]);
+    html += `<label title="${t[7]}">${t[1]} <b id="gv_${t[0]}">${fmtVal(t, v)}</b><input data-nav type="range" min="${t[2]}" max="${t[3]}" step="${t[4]}" value="${d[0](v)}" data-k="${t[0]}"></label>${t[7] ? `<div class="help">${t[7]}</div>` : ''}`;
+  }
+  el.innerHTML = html;
+  el.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = TUNE.find(x => x[0] === r.dataset.k); setup[t[0]] = D[t[5]][1](+r.value); $('gv_' + t[0]).textContent = fmtVal(t, setup[t[0]]); }));
+  const info = () => { const top = (setup.redline || 7300) * 2 * Math.PI / 60 / (setup.gears[setup.gears.length - 1] * setup.final) * 0.37; const [s, u] = speedText(top); $('gbInfo').textContent = `${setup.gears.length} gears · top gear redline ≈ ${s} ${u} (before drag)`; };
+  $('gbSel').addEventListener('change', e => { const g = GEARBOXES[e.target.value]; setup.gearbox = e.target.value; if (g) { setup.gears = g.gears.slice(); setup.final = g.final; setup.reverse = g.reverse; $('gbRatios').value = g.gears.join(', '); $('gbFinal').value = g.final; } info(); });
+  $('gbRatios').addEventListener('change', e => { const g = e.target.value.split(/[ ,]+/).map(Number).filter(x => x > 0.2 && x < 8); if (g.length) { setup.gears = g; setup.gearbox = 'custom'; $('gbSel').value = 'custom'; } info(); });
+  $('gbFinal').addEventListener('change', e => { const f = +e.target.value; if (f > 1 && f < 8) setup.final = f; info(); });
+  $('hbClutch').addEventListener('change', e => setup.hbClutch = e.target.checked);
+  info();
+}
+function buildControls() {
+  const pads = Input.pads();
+  let html = `<p>Driving with: <b>${lastInp.device}</b>. Whatever you touch last takes over.</p>
+    <h3>Keyboard</h3><div class="help">W/↑ gas · S/↓ brake (hold at a stop = reverse) · A/D steer · Space e-brake · R reset · C camera · E/Q shift (manual) · T telemetry · Esc pause</div>
+    <h3>Controller</h3><div class="help">Left stick steer · RT gas · LT brake · A or RB e-brake · X reset · Y camera · Back telemetry · Start pause</div>
+    <h3>Phone / tablet</h3><div class="help">Drag the left side to steer, big GAS / BRAKE / E-BRAKE on the right. Or steer by tilting.</div>
+    <button data-nav data-act="tilt">${Input.tilt.on ? 'Tilt steering: ON (tap to turn off)' : 'Tilt steering: off (tap to turn on)'}</button>
+    <h3>Connected</h3>`;
+  if (!pads.length) html += '<div class="help">No controllers or wheels found yet. Press a button on one.</div>';
+  for (const g of pads) {
+    const w = Input.isWheel(g), m = Input.wheelMaps[g.id];
+    html += `<div class="dev"><b>${w ? 'Wheel' : 'Controller'}</b> ${g.id.slice(0, 60)}<br>${w ? (m && m.steer ? 'set up ✓' : 'not set up yet') : ''}
+      <button data-nav data-act="wizard" data-pad="${g.index}">${w ? 'Set up this wheel' : 'Use as a wheel (set up)'}</button></div>`;
+  }
+  html += `<h3>Wheel options</h3>
+    <label>Wheel rotation (degrees lock to lock) <input data-nav type="number" id="wDeg" step="10" min="180" max="1440" value="${(pads.find(Input.isWheel) && Input.wheelSetting(pads.find(Input.isWheel).id, 'degrees')) || 900}"></label>
+    <label>Steering ratio (0 = full lock at full wheel turn) <input data-nav type="number" id="wRatio" step="0.5" min="0" max="30" value="${settings.wheelRatio}"></label>
+    <h3>Force feedback (beta)</h3>
+    <div class="help">Browsers can't drive wheel motors normally. On Chrome or Edge on a computer this can talk straight to Logitech G25 / G27 / G29 / Driving Force GT wheels. It sends the real steering torque from the kingpins: self-centring, jacking load, the tug when the fronts slide.
+    Other wheels still drive fine, just without force. Status: ${FFB.status}</div>
+    <button data-nav data-act="ffb">${FFB.on ? 'Wheel FFB connected' : 'Connect wheel FFB'}</button>
+    <label>FFB strength <input data-nav type="range" id="ffbGain" min="0" max="1.5" step="0.05" value="${FFB.cfg.gain}"></label>
+    <label class="chk"><input data-nav type="checkbox" id="ffbInv" ${FFB.cfg.invert ? 'checked' : ''}> Flip FFB direction</label>
+    <h3>Rumble</h3>
+    <label class="chk"><input data-nav type="checkbox" id="hOn" ${Haptics.cfg.on ? 'checked' : ''}> Rumble / vibration</label>
+    <label class="chk"><input data-nav type="checkbox" id="hFeel" ${Haptics.cfg.feel ? 'checked' : ''}> Steering feel through controller rumble</label>
+    <label>Strength <input data-nav type="range" id="hStr" min="1" max="3" step="1" value="${Haptics.cfg.strength}"></label>`;
+  $('controlsBody').innerHTML = html;
+  const on = (id, ev, f) => { const e = $(id); if (e) e.addEventListener(ev, f); };
+  on('wDeg', 'change', e => { const w = pads.find(Input.isWheel); if (w) Input.wheelSetting(w.id, 'degrees', +e.target.value); });
+  on('wRatio', 'change', e => { settings.wheelRatio = +e.target.value; saveSettings(); });
+  on('ffbGain', 'input', e => FFB.set('gain', +e.target.value)); on('ffbInv', 'change', e => FFB.set('invert', e.target.checked));
+  on('hOn', 'change', e => Haptics.set('on', e.target.checked)); on('hFeel', 'change', e => Haptics.set('feel', e.target.checked)); on('hStr', 'input', e => Haptics.set('strength', +e.target.value));
+}
+function buildSettings() {
+  const opt = (id, cur, list) => `<select data-nav id="${id}">${list.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  $('settingsBody').innerHTML = `
+    <label>Driving assists (controller / phone / keyboard; wheels never get assists) ${opt('sAssist', settings.assist, [['arcade', 'Arcade'], ['sport', 'Sport'], ['sim', 'Sim']])}</label><div class="help" id="sAssistH">${ASSISTS[settings.assist].label}</div>
+    <label class="chk"><input data-nav type="checkbox" id="sBoost" ${settings.boost ? 'checked' : ''}> Drift boost (hold a slide, let go for a mini-turbo)</label>
+    <label class="chk"><input data-nav type="checkbox" id="sManual" ${settings.manual ? 'checked' : ''}> Manual gears</label>
+    <label>Speed units ${opt('sUnits', settings.units, [['mph', 'mph'], ['kmh', 'km/h']])}</label>
+    <label>Graphics ${opt('sQual', settings.quality, [['low', 'Low (phones)'], ['high', 'High']])}</label><div class="help">Graphics changes apply after a reload.</div>
+    <label class="chk"><input data-nav type="checkbox" id="sTel" ${settings.telemetry ? 'checked' : ''}> Telemetry (wheel loads, camber, jacking...)</label>
+    <label class="chk"><input data-nav type="checkbox" id="sMini" ${settings.minimap ? 'checked' : ''}> Minimap</label>
+    <label>Volume <input data-nav type="range" id="sVol" min="0" max="1" step="0.05" value="${Sound.cfg.vol}"></label>
+    <div class="help">Build ${BUILD}</div>`;
+  const on = (id, ev, f) => $(id).addEventListener(ev, f);
+  on('sAssist', 'change', e => { settings.assist = e.target.value; $('sAssistH').textContent = ASSISTS[settings.assist].label; saveSettings(); });
+  on('sBoost', 'change', e => { settings.boost = e.target.checked; car.P.boost = settings.boost; saveSettings(); });
+  on('sManual', 'change', e => { settings.manual = e.target.checked; saveSettings(); });
+  on('sUnits', 'change', e => { settings.units = e.target.value; saveSettings(); });
+  on('sQual', 'change', e => { settings.quality = e.target.value; saveSettings(); });
+  on('sTel', 'change', e => { settings.telemetry = e.target.checked; saveSettings(); });
+  on('sMini', 'change', e => { settings.minimap = e.target.checked; saveSettings(); });
+  on('sVol', 'input', e => Sound.set('vol', +e.target.value));
+}
+function startWizard(idx) { if (!Input.wizardStart(+idx)) return; showPanel('wizard'); }
+
+// ---------------------------------------------------------------- boost hook
+function onBoost(lvl) { Sound.whoosh(lvl); Haptics.hit('boost'); flash(['', 'BOOST', 'SUPER BOOST', 'ULTRA BOOST'][lvl]); }
+car.onBoost = onBoost;
+
+// ---------------------------------------------------------------- main loop
+let lastT = performance.now(), flipT = 0, prevWall = 0, idxNow = track.startIndex, elapsed = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; elapsed += dt;
+  const inp = Input.poll(dt); lastInp = inp;
+  const tp = inp.taps;
+  // menu navigation with a controller
+  if (panel) {
+    if (tp.uiUp) navMove(-1); if (tp.uiDown) navMove(1); if (tp.uiLeft) navAdjust(-1); if (tp.uiRight) navAdjust(1);
+    if (tp.ok && document.activeElement && document.activeElement.click) document.activeElement.click();
+    if ((tp.back || tp.pause) && panel !== 'title') { if (panel === 'pause') showPanel(null); else showPanel(car.started ? 'pause' : 'title'); }
+    if (panel === 'wizard') {
+      const w = Input.wizardTick();
+      if (w && w.done) { buildControls(); showPanel('controls'); }
+      else $('wizText').textContent = Input.wizardText() + (w ? `  (${w.step + 1} of ${Input.WIZ.length})` : '');
+    }
+  } else if (replay.on) {
+    if (tp.pause || tp.back) { stopReplay(); showPanel('pause'); }
+    if (tp.camera) replay.cam = (replay.cam + 1) % REPLAY_CAMS.length;
+    if (tp.ok) replay.paused = !replay.paused;
+  } else if (tp.pause) showPanel('pause');
+
+  if (replay.on) {
+    if (!replay.paused) replay.t += dt * replay.speed;
+    const tMax = (rec.length - 1) / REC_HZ; if (replay.t >= tMax) replay.t = 0;
+    const pose = replayPose(replay.t);
+    applyPose(pose); updateReplayCamera(dt * (replay.paused ? 0 : replay.speed), pose, replay.t);
+    $('rpInfo').textContent = `${REPLAY_CAMS[replay.cam]} · ${fmtTime(replay.t)} / ${fmtTime(tMax)} · ${replay.speed === 1 ? '1x' : replay.speed + 'x'}${replay.paused ? ' · paused' : ''}`;
+    // smoke in the replay too
+    if (!replay.paused) for (let k = 2; k < 4; k++) if (pose.sv[k] > 5) emitSmoke(pose.cp[k], pose.v, Math.min(1.6, pose.sv[k] / 10));
+    updateSmoke(dt * replay.speed);
+    Sound.update(pose.rpm, pose.thr, pose.slip, Math.hypot(...pose.v), pose.boost > 0);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  const driving = !panel;
+  if (driving) {
+    car.started = true;
+    if (tp.camera) { settings.camera = (settings.camera + 1) % CAMS.length; camState.init = false; saveSettings(); flash(CAMS[settings.camera] + ' cam'); }
+    if (tp.telemetry) { settings.telemetry = !settings.telemetry; saveSettings(); }
+    if (tp.reset) { const i = track.locate(car.x[0], car.x[2]); const p = track.S[i]; car.reset([p.x, track._h(p.x, p.z) + 0.1, p.z], track.heading(i)); camState.init = false; skidLast.fill(null); }
+    // wheel: convert the wheel's angle to a road-wheel angle through the steering ratio
+    let steer = inp.steer;
+    if (inp.steerMode === 'wheel') {
+      const deg = inp.wheelDeg || 900, ratio = settings.wheelRatio > 0 ? settings.wheelRatio : (deg / 2) / (car.P.maxSteer / DEG);
+      steer = clamp((inp.steer * deg / 2) / ratio / (car.P.maxSteer / DEG), -1, 1);
+      car.colRatio = ratio;
+    }
+    const A = ASSISTS[settings.assist];
+    const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, steerMode: inp.steerMode,
+      counterAssist: A.counterAssist, spinAssist: A.spinAssist, slipLimit: A.slipLimit, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
+    const g0 = car.gear;
+    car.update(dt, pin, ground, wall);
+    if (car.gear !== g0) Haptics.hit('shift');
+    record(dt);
+    idxNow = updateLap(dt);
+    // flipped over? put it back after a moment
+    const upY = car.dirWorld([0, 1, 0])[1];
+    flipT = upY < 0.35 && Math.hypot(...car.v) < 3 ? flipT + dt : 0;
+    if (flipT > 2.5) { const p = track.S[idxNow]; car.reset([p.x, track._h(p.x, p.z) + 0.1, p.z], track.heading(idxNow)); flipT = 0; }
+    // wall hits
+    if (car.wallHit > 40000 && prevWall < 20000) { Sound.thump(car.wallHit / 200000); Haptics.hit('wall', car.wallHit / 200000); }
+    prevWall = car.wallHit;
+    // effects
+    for (let k = 0; k < 4; k++) {
+      const w = car.W[k];
+      if (!w.contact) { skidLast[k] = null; continue; }
+      const sv = w.slipVel || 0;
+      if (sv > 3.5 && (w.surf === 'road' || w.surf === 'kerb' || w.surf === 'runoff')) { const s = car.dirWorld(w.wsB || [1, 0, 0]); addSkid(k, w.cpW, s, (sv - 3.5) / 6); } else skidLast[k] = null;
+      if (k >= 2 && sv > 5 && Math.random() < 0.9) emitSmoke(w.cpW, car.v, Math.min(1.6, sv / 10) * (w.surf === 'grass' ? 0.6 : 1));
+    }
+    const lvl = car.chargeLevel || 0;
+    sparks.forEach((s, j) => { const w = car.W[2 + j]; s.visible = settings.boost && lvl > 0 && car.drift > 0 && w.contact; if (s.visible) { sparkMat.color.setHex(SPARK_COLORS[lvl]); s.position.set(w.cpW[0], w.cpW[1] + 0.15, w.cpW[2]); const k = 0.5 + Math.random() * 0.7; s.scale.set(k, k, 1); } });
+    flames.forEach(f => { f.visible = car.boostT > 0; if (f.visible) { flameMat.color.setHex(SPARK_COLORS[car.boostLevel] || 0x66ccff); const k = 0.4 + Math.random() * 0.35; f.scale.set(k, k, 1); } });
+    // feedback: wheel FFB + controller rumble
+    const kerb = car.W.some(w => w.contact && w.surf === 'kerb' && Math.abs(w.vx || 0) > 3) ? 1 : 0;
+    const colT = car.steerTorque / (car.colRatio || 7.5);
+    FFB.update(colT, kerb ? Math.sin(elapsed * 90) * 0.08 : 0);
+    Haptics.feel(Math.abs(car.steerTorque) / 500, clamp(((car.W[2].slipVel || 0) + (car.W[3].slipVel || 0)) / 24, 0, 1), kerb, inp.device);
+  }
+  applyPose(livePose());
+  updateSmoke(dt);
+  updateCamera(dt, { x: car.x, q: car.q, v: car.v });
+  sun.position.set(car.x[0] + 60, car.x[1] + 90, car.x[2] - 80); sun.target.position.set(car.x[0], car.x[1], car.x[2]);
+  if (driving || panel === 'title') Sound.update(car.rpm, inp.throttle, Math.max(car.W[2].slipVel || 0, car.W[3].slipVel || 0), Math.hypot(...car.v), car.boostT > 0);
+  if (driving) { updateHUD(dt); drawMinimap(idxNow); }
+  renderer.render(scene, camera);
+}
+addEventListener('gamepadconnected', e => {
+  const g = e.gamepad;
+  if (Input.isWheel(g) && !(Input.wheelMaps[g.id] && Input.wheelMaps[g.id].steer)) flash('Wheel found: Pause > Controls > Set up this wheel');
+  else flash((Input.isWheel(g) ? 'Wheel' : 'Controller') + ' connected');
+});
+Input.buildTouch(document.body);
+showPanel('title');
+$('build').textContent = 'build ' + BUILD;
+$('title').appendChild($('build'));
+requestAnimationFrame(frame);
+window.__kart = { car: () => car, track, settings };   // for testing in the console

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0614">
+<title>SteezKart</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%222%22 y=%226%22 width=%2212%22 height=%225%22 rx=%222%22 fill=%22%23e53935%22/%3E%3Ccircle cx=%225%22 cy=%2212%22 r=%222%22 fill=%22%234fc3c7%22/%3E%3Ccircle cx=%2211%22 cy=%2212%22 r=%222%22 fill=%22%234fc3c7%22/%3E%3C/svg%3E">
+<style>
+  :root { --teal: #4fc3c7; --red: #e53935; --ink: #0d0f14; }
+  html, body { margin: 0; height: 100%; background: #0b0614; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #fff; }
+  canvas#c { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  #loading { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); background: #000a; padding: 6px 14px; border-radius: 8px; font-size: 13px; z-index: 40; }
+  /* HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  #speedo { position: absolute; right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); text-align: right; text-shadow: 0 2px 6px #000a; }
+  #spd { font: 800 64px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+  #spdU { font-size: 13px; opacity: .8; letter-spacing: 2px; }
+  #gear { display: inline-block; font: 800 34px/1 system-ui; margin-right: 10px; color: var(--teal); }
+  #rpm { width: 210px; height: 8px; background: #ffffff22; border-radius: 4px; overflow: hidden; margin-top: 6px; margin-left: auto; }
+  #rpmBar { height: 100%; width: 0; background: var(--teal); }
+  #laps { position: absolute; left: calc(16px + env(safe-area-inset-left)); top: calc(14px + env(safe-area-inset-top)); font-size: 14px; line-height: 1.5; text-shadow: 0 1px 4px #000c; background: #0008; padding: 8px 12px; border-radius: 10px; }
+  #laps b { font-variant-numeric: tabular-nums; }
+  #lapCur { font: 700 22px/1.1 system-ui; font-variant-numeric: tabular-nums; }
+  #drift { position: absolute; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: 240px; text-align: center; }
+  #driftBox { height: 10px; background: #ffffff22; border-radius: 5px; overflow: hidden; }
+  #driftFill { height: 100%; width: 0; }
+  #driftAng { font: 700 18px system-ui; text-shadow: 0 1px 4px #000; height: 22px; }
+  #ffb { position: absolute; left: 50%; bottom: calc(58px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: 160px; height: 5px; background: #ffffff1a; border-radius: 3px; }
+  #ffbFill { position: absolute; top: 0; height: 100%; background: #ffd740; border-radius: 3px; }
+  #ffb::after { content: ''; position: absolute; left: 50%; top: -3px; width: 1px; height: 11px; background: #fff8; }
+  #dev { position: absolute; right: calc(18px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); font-size: 11px; opacity: .6; }
+  #minimap { position: absolute; right: calc(16px + env(safe-area-inset-right)); top: calc(34px + env(safe-area-inset-top)); width: 150px; height: 170px; opacity: .9; }
+  #flash { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font: 800 30px system-ui; letter-spacing: 1px; text-shadow: 0 3px 10px #000; opacity: 0; transition: opacity .3s; white-space: nowrap; }
+  #telem { position: absolute; left: calc(16px + env(safe-area-inset-left)); top: calc(120px + env(safe-area-inset-top)); font: 12px ui-monospace, monospace; background: #000b; padding: 8px 10px; border-radius: 8px; display: none; }
+  #telem td { padding: 1px 6px; text-align: right; }
+  /* menus */
+  .panel { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #0d1a2acc, #05070ccc); z-index: 30; padding: env(safe-area-inset-top) 12px env(safe-area-inset-bottom); box-sizing: border-box; }
+  .panel h1 { font: 900 56px/1 system-ui; margin: 0 0 4px; letter-spacing: 2px; }
+  .panel h1 span { color: var(--teal); }
+  .panel h2 { margin: 0 0 10px; }
+  .sub { opacity: .75; margin-bottom: 22px; font-size: 14px; text-align: center; }
+  .panel button, .rp button { pointer-events: auto; font: 700 16px system-ui; color: #fff; background: #1c2533; border: 2px solid #2f3e52; border-radius: 12px; padding: 12px 26px; margin: 5px; min-width: 220px; cursor: pointer; }
+  .panel button:hover, .panel button:focus, .rp button:focus { border-color: var(--teal); outline: none; background: #213044; }
+  .scroll { overflow-y: auto; max-height: 72vh; width: min(640px, 94vw); background: #0b1119dd; border: 1px solid #263345; border-radius: 14px; padding: 6px 18px 14px; box-sizing: border-box; }
+  .scroll h3 { color: var(--teal); margin: 16px 0 6px; font-size: 15px; letter-spacing: 1px; text-transform: uppercase; }
+  .scroll label { display: block; margin: 8px 0 2px; font-size: 14px; }
+  .scroll label b { float: right; color: #ffd740; font-variant-numeric: tabular-nums; }
+  .scroll input[type=range] { width: 100%; accent-color: var(--teal); }
+  .scroll input[type=text], .scroll input[type=number], .scroll select { width: 100%; box-sizing: border-box; background: #121b27; color: #fff; border: 1px solid #2f3e52; border-radius: 8px; padding: 6px 8px; font-size: 14px; margin-top: 3px; }
+  .scroll label.chk input { margin-right: 8px; transform: scale(1.2); }
+  .help { font-size: 12px; opacity: .6; margin: 0 0 4px; }
+  .dev { background: #121b27; border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+  .dev button { min-width: 0; padding: 6px 14px; font-size: 13px; margin: 6px 0 0; }
+  .row { display: flex; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  #build { margin-top: 18px; font-size: 11px; opacity: .45; }
+  #wizText { font: 700 22px system-ui; text-align: center; max-width: 600px; margin: 18px; color: #ffd740; }
+  /* replay */
+  #replayBar { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px; z-index: 20; background: #000a; padding: 8px 10px; border-radius: 14px; }
+  #replayBar button { min-width: 0; padding: 8px 14px; font-size: 14px; margin: 0; }
+  #rpInfo { width: 100%; text-align: center; font-size: 13px; opacity: .85; margin-bottom: 4px; }
+  #rpTag { position: fixed; left: 18px; top: 14px; font: 900 22px system-ui; color: var(--red); letter-spacing: 3px; z-index: 20; display: none; }
+  /* touch */
+  #touchUI { display: none; position: fixed; inset: 0; z-index: 12; pointer-events: none; }
+  #touchUI .tz, #touchUI .tb { pointer-events: auto; position: absolute; border-radius: 18px; background: #ffffff14; border: 2px solid #ffffff30; display: flex; align-items: center; justify-content: center; font: 700 14px system-ui; color: #fffc; }
+  #tzSteer { left: calc(12px + env(safe-area-inset-left)); bottom: calc(12px + env(safe-area-inset-bottom)); width: 38vw; height: 34vh; }
+  #tzSteer span { position: absolute; bottom: 8px; font-size: 11px; opacity: .6; }
+  #tzKnob { width: 56px; height: 56px; border-radius: 50%; background: #4fc3c788; border: 2px solid var(--teal); }
+  #tbGas { right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom)); width: 22vw; height: 36vh; }
+  #tbBrake { right: calc(24vw + 20px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom)); width: 15vw; height: 22vh; }
+  #tbHB { right: calc(24vw + 20px + env(safe-area-inset-right)); bottom: calc(24vh + 22px + env(safe-area-inset-bottom)); width: 15vw; height: 12vh; }
+  #touchUI .on { background: #4fc3c755; border-color: var(--teal); }
+  #pauseBtn { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 13; pointer-events: auto; background: #0008; border: 2px solid #ffffff40; color: #fff; border-radius: 10px; font: 700 14px system-ui; padding: 6px 14px; }
+  body.touch #speedo { top: calc(8px + env(safe-area-inset-top)); bottom: auto; right: calc(130px + env(safe-area-inset-right)); }
+  body.touch #spd { font-size: 40px; } body.touch #gear { font-size: 24px; } body.touch #rpm { width: 140px; }
+  body.touch #drift { top: calc(54px + env(safe-area-inset-top)); bottom: auto; width: 180px; }
+  body.touch #ffb { display: none; }
+  body.touch #laps { font-size: 11px; padding: 5px 9px; } body.touch #lapCur { font-size: 16px; }
+  body.touch #minimap { width: 100px; height: 113px; top: calc(10px + env(safe-area-inset-top)); }
+  body.touch #dev { display: none; }
+  @media (max-width: 760px) { #spd { font-size: 46px; } .panel h1 { font-size: 40px; } #minimap { width: 110px; height: 125px; } #drift { width: 170px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./lib/three.module.js",
+  "three/addons/": "./lib/addons/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="loading">Loading the car…</div>
+
+<div id="hud">
+  <div id="laps"><div id="lapCur">cross the line</div>best <b id="lapBest">--</b><br>last <b id="lapLast">--</b></div>
+  <div id="dev"></div>
+  <canvas id="minimap" width="150" height="170"></canvas>
+  <div id="flash"></div>
+  <div id="telem"></div>
+  <div id="ffb"><div id="ffbFill"></div></div>
+  <div id="drift"><div id="driftAng"></div><div id="driftBox"><div id="driftFill"></div></div></div>
+  <div id="speedo"><span id="gear">1</span><span id="spd">0</span> <span id="spdU">MPH</span><div id="rpm"><div id="rpmBar"></div></div></div>
+</div>
+<button id="pauseBtn" onclick="document.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'}))" style="display:none">II</button>
+
+<div class="panel" id="title">
+  <h1>STEEZ<span>KART</span></h1>
+  <div class="sub">Drift it like you mean it. Real steering geometry, jacking, camber, a welded diff and your gearbox.</div>
+  <button data-nav data-act="play">Drive</button>
+  <button data-nav data-act="garage">Garage</button>
+  <button data-nav data-act="controls">Controls & wheel setup</button>
+  <button data-nav data-act="settings">Settings</button>
+</div>
+<div class="panel" id="pause">
+  <h2>Paused</h2>
+  <button data-nav data-act="resume">Resume</button>
+  <button data-nav data-act="replay">Replay (last 60 s, drone cams)</button>
+  <button data-nav data-act="restart">Restart from the line</button>
+  <button data-nav data-act="garage">Garage</button>
+  <button data-nav data-act="controls">Controls & wheel setup</button>
+  <button data-nav data-act="settings">Settings</button>
+</div>
+<div class="panel" id="garage">
+  <h2>Garage</h2>
+  <div class="scroll" id="garageBody"></div>
+  <div class="row"><button data-nav data-act="garageApply">Save & drive</button><button data-nav data-act="garageReset">Stock setup</button><button data-nav data-act="back">Back (don't save)</button></div>
+</div>
+<div class="panel" id="controls">
+  <h2>Controls</h2>
+  <div class="scroll" id="controlsBody"></div>
+  <div class="row"><button data-nav data-act="back">Back</button></div>
+</div>
+<div class="panel" id="settingsP">
+  <h2>Settings</h2>
+  <div class="scroll" id="settingsBody"></div>
+  <div class="row"><button data-nav data-act="back">Back</button></div>
+</div>
+<div class="panel" id="wizard">
+  <h2>Wheel setup</h2>
+  <div id="wizText"></div>
+  <div class="sub">Hold each one until it moves on. Skip anything you don't have.</div>
+  <div class="row"><button data-nav data-act="wizSkip">Skip this step</button><button data-nav data-act="wizCancel">Cancel</button></div>
+</div>
+<div id="replayBar" class="rp">
+  <div id="rpInfo"></div>
+  <button data-act="rpBack">⟲ 5 s</button><button data-act="rpPlay">⏯</button><button data-act="rpSlow">Slow-mo</button><button data-act="rpCam">Camera</button><button data-act="rpExit">Exit replay</button>
+</div>
+<div id="build"></div>
+
+<script src="js/core.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/track.js"></script>
+<script src="js/input.js"></script>
+<script src="js/haptics.js"></script>
+<script src="js/ffb.js"></script>
+<script src="js/audio.js"></script>
+<script type="module" src="js/game.js"></script>
+<script>if (('ontouchstart' in window) || navigator.maxTouchPoints > 0) { document.getElementById('pauseBtn').style.display = ''; document.body.classList.add('touch'); }</script>
+</body>
+</html>

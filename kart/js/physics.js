@@ -1,0 +1,507 @@
+// =========================================================
+// PHYSICS.JS - SteezKart vehicle simulation (no three.js needed, runs headless too)
+//
+// Rigid body + 4 wheels at a fixed 360 Hz (6 substeps per 60 Hz frame), the
+// same fixed-substep approach as Throttle Bots.
+//
+//  * Suspension: spring + damper per corner (separate bump/rebound damping),
+//    bump stops, anti-roll bars, real travel limits.
+//  * Front steering GEOMETRY: each front wheel turns about a real kingpin axis
+//    (KPI + caster + scrub radius + mechanical trail). Turning that axis swings
+//    the hub DOWN, so steering lifts the car (steering jacking), and the vertical
+//    load acting off the axis pushes the wheels back toward centre.
+//  * Steering is a little dynamic system (inertia + damping). The tyre forces
+//    (incl. pneumatic trail) and the jacking load make a real torque about each
+//    kingpin. Your hands are a servo with a stiffness; loosen it (stick near
+//    centre) and the front wheels self-steer into a drift = natural counter-steer.
+//    That same torque drives controller rumble / the feedback meter.
+//  * Tyres: combined-slip "magic formula"-style curve with load sensitivity and
+//    relaxation length (stable at low speed, holds still on slopes).
+//  * Drivetrain: torque curve, 5-speed auto (or manual), welded rear diff (drift),
+//    clutch slip at launch, engine braking, brakes, handbrake.
+//  * Arcade layer (optional): drift charge -> mini-turbo boost, like a kart racer.
+//
+// Body frame: x = LEFT, y = UP, z = FORWARD (matches the car model).  World: y up.
+// =========================================================
+(function (root) {
+  'use strict';
+  // ---------- tiny vector / quaternion helpers ----------
+  const V = {
+    add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+    sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+    mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+    dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+    len: a => Math.hypot(a[0], a[1], a[2]),
+    norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+    madd: (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s],
+  };
+  const Q = {
+    mul: (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+                    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+                    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+                    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]],
+    rot: (q, v) => {   // rotate v by unit quaternion q = [x,y,z,w]
+      const [x, y, z, w] = q, tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+      return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)];
+    },
+    inv: q => [-q[0], -q[1], -q[2], q[3]],
+    axis: (ax, ang) => { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; },
+    norm: q => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; },
+  };
+  // rotate vector v about unit axis k by angle a (Rodrigues)
+  function rotAxis(v, k, a) {
+    const c = Math.cos(a), s = Math.sin(a), kv = V.cross(k, v), kd = V.dot(k, v) * (1 - c);
+    return [v[0] * c + kv[0] * s + k[0] * kd, v[1] * c + kv[1] * s + k[1] * kd, v[2] * c + kv[2] * s + k[2] * kd];
+  }
+  const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+  const G = 9.81;
+
+  // ---------- default car: SteezKart ----------
+  const DEFAULT = {
+    mass: 1150,
+    inertia: [1450, 1550, 470],                 // about body x (pitch), y (yaw), z (roll), kg m^2
+    com: [0, 0.47, 0.06],                       // centre of mass in model coordinates (model origin on the ground)
+    wheels: [                                  // hub positions in the model at static ride height
+      { pos: [0.80, 0.34, 1.13], r: 0.34, front: true, side: 1 },
+      { pos: [-0.80, 0.34, 1.13], r: 0.34, front: true, side: -1 },
+      { pos: [0.83, 0.37, -1.12], r: 0.37, front: false, side: 1 },
+      { pos: [-0.83, 0.37, -1.12], r: 0.37, front: false, side: -1 },
+    ],
+    // suspension
+    freqF: 1.9, freqR: 2.0,                    // ride frequencies, Hz
+    zetaBump: 0.32, zetaReb: 0.55,             // damping ratios
+    bump: 0.09, droop: 0.11,                   // travel from static, m
+    arbF: 16000, arbR: 13000,                  // anti-roll bar rate, N/m of difference
+    // steering geometry (front)
+    kpi: 14 * Math.PI / 180, caster: 8 * Math.PI / 180,
+    scrub: 0.055,                              // kingpin ground point inboard of the contact patch, m
+    trail: 0.040,                              // kingpin ground point ahead of the contact patch, m
+    maxSteer: 60 * Math.PI / 180,              // road-wheel lock (drift-car angle kit)
+    ackermann: 0.25,                           // 0 = parallel, 1 = full Ackermann (low: big lock wants near-parallel)
+    steerJ: 6.0,                               // steering inertia about the kingpins (road-wheel referred), kg m^2
+    steerDamp: 120,                            // N m s/rad
+    handK: 5200, handKLoose: 700,              // driver's hands: stiff when steering, loose when the stick is centred
+    handC: 260,
+    // alignment (static), per axle. camber: negative = top of the tyre leans in. toe: + = toe-in (per wheel)
+    camberF: -3.0 * Math.PI / 180, camberR: -0.8 * Math.PI / 180,
+    toeF: -0.10 * Math.PI / 180, toeR: 0.15 * Math.PI / 180,
+    camberGainF: -0.55, camberGainR: -0.35,    // rad per m of bump (more negative as the spring compresses)
+    camberThrust: 0.55,                        // sideways push per rad of lean, x load
+    // tyres
+    muF: 1.16, muR: 1.26,                      // peak grip front / rear (rears are wider)
+    slipPeak: 0.11, alphaPeak: 0.13,           // long. slip ratio / tan(slip angle) at the peak
+    shapeC: 1.35,                              // falloff past the peak (1.35: slides at ~85% of peak)
+    loadSens: 0.10, fz0: 3000,
+    relaxX: 0.22, relaxY: 0.36,                // relaxation lengths, m
+    pneuTrail: 0.035,                          // pneumatic trail at small slip, m
+    rollRes: 0.012,
+    wheelI: [1.1, 1.1, 1.4, 1.4],
+    // drivetrain (rear-wheel drive, welded diff)
+    torque: [[800, 230], [1500, 300], [2500, 370], [3500, 410], [4500, 430], [5500, 420], [6500, 390], [7300, 340], [7600, 0]],
+    idle: 900, redline: 7300, launchRpm: 3200,
+    gears: [3.10, 2.20, 1.65, 1.30, 1.04], reverse: 3.0, final: 4.10, eff: 0.88,
+    upRpm: 6900, downRpm: 3100, shiftTime: 0.16,
+    engBrake: 55,                              // N m at the crank off throttle
+    brakeTotal: 7200, brakeBias: 0.64,         // N m all four wheels together; share on the front
+    handbrake: 3200,                           // N m: e-brake strength (rear axle)
+    hbClutch: true,                            // pulling the e-brake past 30% also clutches in (no drive), like a hydro e-brake
+    cdA: 0.78, clA: 0.45,                      // drag / downforce area x coefficient
+    // arcade
+    boost: true,
+    counterAssist: 1.0,                       // pad/phone: auto counter-steer into a slide (0 = off). Wheels get none.
+    spinAssist: 0.6,                           // pad/phone: yaw damping once you're past ~26 deg of slide
+    assistLead: 0.34,                          // s: how far ahead the counter-steer assist looks
+    speedSens: 24,                             // pad/phone: steering lock shrinks with speed (m/s where it's ~halved)
+    slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
+  };
+
+  function Car(opts) {
+    const P = Object.assign({}, DEFAULT, opts || {});
+    this.P = P;
+    const m = P.mass, totalW = m * G;
+    // static load share from the wheel positions and the CoM
+    const zF = P.wheels[0].pos[2], zR = P.wheels[2].pos[2], wb = zF - zR;
+    const fShare = (P.com[2] - zR) / wb;
+    this.wb = wb; this.trackF = P.wheels[0].pos[0] - P.wheels[1].pos[0];
+    this.W = P.wheels.map((w, i) => {
+      const load = totalW * (w.front ? fShare : 1 - fShare) / 2, cm = load / G;
+      const f = w.front ? P.freqF : P.freqR, k = cm * (2 * Math.PI * f) ** 2;
+      const Ls = 0.25;                          // notional spring length at static ride
+      const o = w.side;                         // +1 = left side
+      const kAxis = V.norm([-o * Math.tan(P.kpi), 1, -Math.tan(P.caster)]);   // top leans inboard + back
+      const gPt = [-o * P.scrub, -w.r, P.trail];  // kingpin meets the ground here (relative to the hub)
+      return {
+        i, front: w.front, side: o, r: w.r, hub0: w.pos.slice(),
+        mount: [w.pos[0], w.pos[1] + Ls, w.pos[2]],          // suspension top (model coords)
+        k, cBump: 2 * P.zetaBump * Math.sqrt(k * cm), cReb: 2 * P.zetaReb * Math.sqrt(k * cm),
+        Lr: Ls + load / k, Lmin: Ls - P.bump, Lmax: Ls + P.droop, Ls,
+        kAxis, gPt, staticLoad: load,
+        L: Ls, Lprev: Ls, contact: false, Fz: 0, fx: 0, fy: 0, kappa: 0, tanA: 0,
+        omega: 0, spin: 0, steer: 0, surf: 'road',
+        hubW: [0, 0, 0], cpW: [0, 0, 0], offset: [0, 0, 0], slipVel: 0, mu: 1, comp: 0,
+      };
+    });
+    this.reset([0, 0, 0], 0);
+  }
+
+  Car.prototype.reset = function (pos, heading) {
+    const P = this.P;
+    this.q = Q.axis([0, 1, 0], heading || 0);
+    // put the CoM at static ride height above pos
+    this.x = V.add(pos, Q.rot(this.q, P.com));
+    this.v = [0, 0, 0]; this.w = [0, 0, 0];
+    this.steer = 0; this.steerVel = 0;
+    this.gear = 1; this.rpm = P.idle; this.shiftT = 0; this.clutch = 1;
+    this.boostCharge = 0; this.boostLevel = 0; this.boostT = 0; this.boostPower = 0; this.driftT = 0; this.offDriftT = 0;
+    this.drift = 0; this.slipAngle = 0; this.steerTorque = 0; this.jack = 0;
+    this.wallHit = 0; this.bumpHit = 0; this.airT = 0;
+    for (const w of this.W) { w.L = w.Lprev = w.Ls; w.omega = 0; w.kappa = 0; w.tanA = 0; w.steer = 0; w.Fz = w.staticLoad; }
+  };
+
+  // model point -> world
+  Car.prototype.toWorld = function (p) { return V.add(this.x, Q.rot(this.q, V.sub(p, this.P.com))); };
+  Car.prototype.dirWorld = function (d) { return Q.rot(this.q, d); };
+  Car.prototype.speed = function () { return V.dot(this.v, this.dirWorld([0, 0, 1])); };
+
+  function engineTorque(P, rpm) {
+    const t = P.torque;
+    if (rpm <= t[0][0]) return t[0][1];
+    for (let i = 1; i < t.length; i++) if (rpm <= t[i][0]) { const a = t[i - 1], b = t[i], k = (rpm - a[0]) / (b[0] - a[0]); return a[1] + (b[1] - a[1]) * k; }
+    return 0;
+  }
+
+  // ------------------------------------------------------------------
+  // one physics substep.  inp: { steer -1..1 (left +), throttle 0..1, brake 0..1,
+  //   handbrake 0..1, steerMode: 'pad' | 'wheel', reverse: bool, manualShift: -1|0|1 }
+  // ground(x, z) -> { h, n:[x,y,z], mu, type }   wall(x, z) -> { d, gx, gz } (d > 0 = inside the wall)
+  // ------------------------------------------------------------------
+  Car.prototype.step = function (dt, inp, ground, wall) {
+    const P = this.P, m = P.mass;
+    const up = this.dirWorld([0, 1, 0]), fwd = this.dirWorld([0, 0, 1]), left = this.dirWorld([1, 0, 0]);
+    let F = [0, -m * G, 0], T = [0, 0, 0];
+    const addForce = (f, p) => { F = V.add(F, f); T = V.add(T, V.cross(V.sub(p, this.x), f)); };
+    const velAt = p => V.add(this.v, V.cross(this.w, V.sub(p, this.x)));
+    const vFwd = V.dot(this.v, fwd), spd = V.len(this.v);
+
+    // ---------------- steering: rack angle -> each wheel (Ackermann) ----------------
+    const dC = this.steer;
+    const steerOf = w => {
+      if (!w.front || Math.abs(dC) < 1e-5) return w.front ? dC : 0;
+      const R = this.wb / Math.tan(Math.abs(dC));                 // turn radius at the axle centre
+      const inner = (dC > 0) === (w.side > 0);                     // left turn: the left wheel is inner
+      const half = this.trackF / 2;
+      const ack = Math.atan(this.wb / (R + (inner ? -half : half)));
+      return Math.sign(dC) * (Math.abs(dC) + P.ackermann * (ack - Math.abs(dC)));
+    };
+
+    let steerTorque = 0, jackSum = 0, airborne = 0;
+    const comps = [];
+    for (const w of this.W) {
+      w.steer = steerOf(w);
+      // hub offset from the kingpin rotation (body coords, relative to the un-steered hub)
+      let off = [0, 0, 0], wf = [0, 0, 1], ws = [1, 0, 0];
+      const toe = -w.side * (w.front ? P.toeF : P.toeR);            // toe-in turns each wheel's nose toward the middle
+      if (w.front) {
+        const k = w.kAxis, g = w.gPt;
+        const rel = rotAxis(V.mul(g, -1), k, w.steer);           // hub relative to the kingpin ground point, rotated
+        off = V.add(g, rel);                                      // = new hub position - old hub position
+        wf = rotAxis([0, 0, 1], k, w.steer + toe);
+        ws = rotAxis([1, 0, 0], k, w.steer + toe);
+      } else if (toe) { wf = rotAxis(wf, [0, 1, 0], toe); ws = rotAxis(ws, [0, 1, 0], toe); }
+      // camber: static + gain with bump, rotated about the wheel's heading (applied after the strut is solved below)
+      w.wfB0 = wf; w.wsB0 = ws;
+      w.offset = off;
+      jackSum += -off[1];
+      // ---- suspension: find where the tyre meets the ground along the strut ----
+      w.wfB = wf; w.wsB = ws; w.wuB = V.cross(wf, ws);
+      const mountW = this.toWorld(w.mount);
+      const dW = V.mul(up, -1);
+      const offW = this.dirWorld(off);
+      let t = w.Lmax, gd = null;
+      for (let it = 0; it < 3; it++) {
+        const hub = V.add(V.madd(mountW, dW, t), offW);
+        gd = ground(hub[0], hub[2]);
+        const n = gd.n;
+        // lowest point of the tyre toward the ground: hub - n * r
+        const bottomY = hub[1] - n[1] * w.r;
+        const pen = gd.h - bottomY;                               // > 0: tyre below the ground surface
+        t = t - pen / Math.max(0.3, -dW[1]);
+      }
+      const Lc = t;
+      w.surf = gd.type; w.mu = gd.mu;
+      const n = gd.n;
+      if (Lc >= w.Lmax) {                                          // wheel hanging: no contact
+        w.contact = false; w.L = w.Lmax; w.Fz = 0; airborne++;
+        w.kappa *= 0.9; w.tanA *= 0.9;
+        w.hubW = V.add(V.madd(mountW, dW, w.L), offW);
+        w.cpW = V.madd(w.hubW, n, -w.r);
+        w.Lprev = w.L; comps.push(w.Ls - w.L); continue;
+      }
+      w.contact = true;
+      w.L = Lc;
+      const Lv = (w.L - w.Lprev) / dt; w.Lprev = w.L;
+      let fs = w.k * (w.Lr - w.L) - (Lv < 0 ? w.cBump : w.cReb) * Lv;
+      if (w.L < w.Lmin) { const pen = w.Lmin - w.L; fs += 9 * w.k * pen + 3 * w.cBump * Math.max(0, -Lv); this.bumpHit = Math.max(this.bumpHit, pen * 20); }
+      w.springF = Math.max(0, fs);
+      comps.push(w.Ls - w.L);
+      w.hubW = V.add(V.madd(mountW, dW, w.L), offW);
+      w.cpW = V.madd(w.hubW, n, -w.r);
+      w.n = n;
+      {
+        const comp = w.Ls - w.L;
+        const gam = (w.front ? P.camberF + P.camberGainF * comp : P.camberR + P.camberGainR * comp);
+        w.camberB = gam;
+        const phi = -w.side * gam;
+        const upB = V.cross(wf, ws);
+        w.wfB = wf; w.wsB = rotAxis(ws, wf, phi); w.wuB = rotAxis(upB, wf, phi);
+      }
+    }
+    // anti-roll bars (difference in compression left/right)
+    const arb = [(comps[0] - comps[1]) * P.arbF, (comps[2] - comps[3]) * P.arbR];
+    this.jack = jackSum / 2;
+
+    // ---------------- tyres ----------------
+    for (const w of this.W) {
+      if (!w.contact) { w.fx = w.fy = 0; continue; }
+      const sideK = w.side > 0 ? 1 : -1;
+      let fs = w.springF + (w.front ? arb[0] : arb[1]) * sideK;
+      fs = Math.max(0, fs);
+      const n = w.n;
+      const Fz = Math.max(0, fs * Math.max(0.2, V.dot(up, n)));
+      w.Fz = Fz;
+      // suspension force along the strut, applied at the contact patch
+      addForce(V.mul(up, fs), w.cpW);
+      // wheel axes on the ground plane
+      const wfW = this.dirWorld(w.wfB);
+      let fg = V.norm(V.madd(wfW, n, -V.dot(wfW, n)));
+      const sg = V.norm(V.cross(n, fg));                          // left on the ground
+      const vc = velAt(w.cpW);
+      const vx = V.dot(vc, fg), vy = V.dot(vc, sg);
+      w.vx = vx;
+      // relaxation-length slip states
+      const ax = Math.abs(vx);
+      const sv = w.omega * w.r - vx;                               // slip velocity (long.)
+      w.kappa += dt * ((sv - ax * w.kappa) / P.relaxX);
+      w.kappa = clamp(w.kappa, -6, 6);
+      w.tanA += dt * ((vy - ax * w.tanA) / P.relaxY);
+      w.tanA = clamp(w.tanA, -6, 6);
+      // combined slip
+      const mu0 = (w.front ? P.muF : P.muR) * w.mu * (1 - P.loadSens * (Fz / P.fz0 - 1));
+      const sx = w.kappa / P.slipPeak, sy = (w.tanA + 0.015 * vy) / P.alphaPeak;
+      const rho = Math.hypot(sx, sy);
+      const C = P.shapeC, B = Math.tan(Math.PI / (2 * C));
+      const g = rho > 1e-6 ? Math.sin(C * Math.atan(B * rho)) / rho : B * C;
+      // lean of the tyre on the ground (+ = top leaning to the car's left), ground-relative so body roll counts
+      const lean = V.dot(this.dirWorld(w.wuB), sg);
+      w.leanG = lean;
+      let fy0 = -mu0 * Fz * g * sy;
+      const into = lean * Math.sign(fy0);                          // + = leaning into the force (what you want in a corner)
+      const latMul = clamp(1 + 1.3 * into - 12 * into * into, 0.7, 1.06), lonMul = 1 - 3 * lean * lean;
+      let fx = mu0 * Fz * g * sx * lonMul, fy = fy0 * latMul + P.camberThrust * Fz * lean * Math.max(0, 1 - rho * 0.6);
+      // rolling resistance
+      fx -= P.rollRes * Fz * Math.tanh(vx * 2);
+      w.fx = fx; w.fy = fy;
+      w.slipVel = Math.hypot(sv, vy);
+      const Ft = V.add(V.mul(fg, fx), V.mul(sg, fy));
+      addForce(Ft, w.cpW);
+      // aligning moment (pneumatic trail shrinks as the tyre slides)
+      const tp = P.pneuTrail * Math.max(0, 1 - Math.abs(Math.atan(w.tanA)) / (2.2 * Math.atan(P.alphaPeak)));
+      const Mz = -tp * fy;                                         // about the ground normal
+      T = V.add(T, V.mul(n, Mz));
+      // ---- torque about the kingpin (steering feel, jacking self-centre, self-steer) ----
+      if (w.front) {
+        const kW = this.dirWorld(w.kAxis);
+        const hub0W = this.toWorld(w.hub0);
+        // kingpin passes through hub0 + gPt (the axis moves with the body, not with the steer)
+        const axP = V.add(V.sub(w.hubW, this.dirWorld(w.offset)), this.dirWorld(w.gPt));
+        const Fall = V.add(Ft, V.mul(n, Fz));
+        const tq = V.dot(kW, V.cross(V.sub(w.cpW, axP), Fall)) + Mz * V.dot(kW, n);
+        steerTorque += tq;
+        void hub0W;
+      }
+      // ---- wheel spin (rear axle handled together below) ----
+      w._fxr = fx * w.r;
+    }
+
+    // ---------------- drivetrain ----------------
+    const thr = clamp(inp.throttle || 0, 0, 1), brk = clamp(inp.brake || 0, 0, 1), hb = clamp(inp.handbrake || 0, 0, 1);
+    const RL = this.W[2], RR = this.W[3];
+    // reverse: hold brake when (almost) stopped -> reverse gear, throttle pulls you back out
+    if (inp.reverse != null) this.wantRev = inp.reverse;
+    else { if (brk > 0.5 && thr < 0.05 && Math.abs(vFwd) < 0.6) this.revT = (this.revT || 0) + dt; else this.revT = 0;
+      if (this.revT > 0.35) this.wantRev = true; if (thr > 0.1 && this.wantRev && vFwd > -0.5 && brk < 0.1) this.wantRev = false; }
+    let throttle = thr, brake = brk;
+    if (this.wantRev) { if (this.gear !== -1) this.gear = -1; throttle = brk; brake = thr; }
+    else if (this.gear === -1) this.gear = 1;
+    const ratio = (this.gear === -1 ? -P.reverse : P.gears[this.gear - 1]) * P.final;
+    const axleOmega = (RL.omega + RR.omega) / 2;
+    let rpmW = Math.abs(axleOmega * ratio) * 60 / (2 * Math.PI);
+    // clutch: slips at launch so the engine can rev
+    let rpm = rpmW, drive = 0;
+    if (this.shiftT > 0) { this.shiftT -= dt; throttle = 0; }
+    if (rpmW < P.launchRpm) {
+      const target = P.idle + (P.launchRpm - P.idle) * throttle;
+      rpm = Math.max(rpmW, target);
+    }
+    this.rpm += (rpm - this.rpm) * Math.min(1, dt * 18);
+    if (this.rpm > P.redline) throttle *= Math.max(0, 1 - (this.rpm - P.redline) / 150);
+    const tEng = engineTorque(P, this.rpm) * throttle - (throttle < 0.05 && rpmW > P.idle * 1.3 ? P.engBrake : 0);
+    drive = tEng * ratio * P.eff;                                 // axle torque (signed by gear)
+    this.clutchIn = P.hbClutch && hb > 0.3;
+    if (this.clutchIn) { drive = 0; this.rpm += ((P.idle + (P.redline - P.idle) * thr) - this.rpm) * Math.min(1, dt * 6); }
+    const sLim = inp.steerMode === 'wheel' ? 0 : (inp.slipLimit != null ? inp.slipLimit : P.slipLimit);
+    if (sLim > 0 && drive * Math.sign(ratio) > 0) {
+      const over = Math.abs(axleOmega) * RL.r - Math.abs(vFwd) - sLim;
+      if (over > 0) drive *= Math.max(0.15, 1 - over / 3);
+    }
+    // boost (arcade mini-turbo): extra shove forward
+    if (this.boostT > 0) { this.boostT -= dt; addForce(V.mul(fwd, this.boostPower), this.x); }
+    // automatic gearbox
+    const ms = inp.manualShift || 0;
+    if (this.gear > 0 && this.shiftT <= 0) {
+      if (inp.manual) { if (ms > 0 && this.gear < P.gears.length) { this.gear++; this.shiftT = P.shiftTime; } if (ms < 0 && this.gear > 1) { this.gear--; this.shiftT = P.shiftTime * 0.6; } }
+      else {
+        const wheelSlip = Math.abs(axleOmega * RL.r - vFwd);
+        this.limT = this.rpm > P.redline - 80 ? (this.limT || 0) + dt : 0;
+        if (rpmW > P.upRpm && this.gear < P.gears.length && (wheelSlip < 6 || this.limT > 0.35)) { this.gear++; this.shiftT = P.shiftTime; this.limT = 0; }
+        else if (rpmW < P.downRpm && this.gear > 1) { const dnRpm = rpmW * P.gears[this.gear - 2] / P.gears[this.gear - 1]; if (dnRpm < P.upRpm - 600) { this.gear--; this.shiftT = P.shiftTime * 0.6; } }
+      }
+    }
+    // rear axle (welded diff: both rear wheels turn together)
+    {
+      const I = P.wheelI[2] + P.wheelI[3] + Math.abs(ratio) * 0.02 * Math.abs(ratio);   // + a bit of engine inertia through the gears
+      const tyre = (RL.contact ? RL._fxr : 0) + (RR.contact ? RR._fxr : 0);
+      let om = axleOmega + dt * (drive - tyre) / I;
+      const tb = brake * P.brakeTotal * (1 - P.brakeBias) + hb * P.handbrake;
+      if (tb > 0) { const dw = tb * dt / I; if (Math.abs(om) <= dw) om = 0; else om -= Math.sign(om) * dw; }
+      RL.omega = RR.omega = om;
+    }
+    // front wheels roll freely
+    for (const w of [this.W[0], this.W[1]]) {
+      const I = P.wheelI[w.i];
+      let om = w.omega + dt * (-(w.contact ? w._fxr : 0)) / I;
+      const tb = brake * P.brakeTotal * P.brakeBias / 2;
+      if (tb > 0) { const dw = tb * dt / I; if (Math.abs(om) <= dw) om = 0; else om -= Math.sign(om) * dw; }
+      if (!w.contact) om *= 1 - 0.3 * dt;
+      w.omega = om;
+    }
+    for (const w of this.W) w.spin += w.omega * dt;
+
+    // ---------------- steering dynamics ----------------
+    // driver's hands: a servo toward the target angle. Stick centred = loose hands, so the
+    // aligning torque swings the wheels toward where the car is going (self-steer).
+    const padMode = inp.steerMode !== 'wheel';
+    let target = clamp(inp.steer || 0, -1, 1) * P.maxSteer;
+    if (padMode && P.speedSens > 0) target /= 1 + (Math.max(0, vFwd) / P.speedSens) ** 2;
+    const assist = padMode ? (inp.counterAssist != null ? inp.counterAssist : P.counterAssist) : 0;
+    if (assist > 0 && spd > 4 && vFwd > 0) {
+      const sl = Math.min(1, Math.abs(this.slipAngle) / 0.5);
+      // counter-steer toward where the car is going, leading the slide by how fast it's changing
+      // (unwinds early when the rear grips again, so it doesn't fishtail)
+      const lead = this.slipAngle + P.assistLead * (this.slipRate || 0);
+      target = target * (1 - 0.55 * sl * assist) + assist * 0.85 * lead * Math.min(1, (spd - 4) / 6);
+      target = clamp(target, -P.maxSteer, P.maxSteer);
+    }
+    let Kh, Ch;
+    if (inp.steerMode === 'wheel') { Kh = 60000; Ch = 900; }
+    else {
+      // stiff hands while you steer, or while the assist is catching a slide; loose when the stick is
+      // centred and the car is straight, so the wheels self-centre from the kingpin geometry
+      const a = Math.abs(inp.steer || 0), sliding = assist > 0 && spd > 4 ? Math.min(1, Math.abs(this.slipAngle) / 0.12) : 0;
+      Kh = P.handKLoose + (P.handK - P.handKLoose) * Math.min(1, Math.max(a * 1.6, sliding)); Ch = P.handC;
+    }
+    this.steerTorque = steerTorque;
+    // implicit (stable) update of the steering angle
+    const J = P.steerJ, c = P.steerDamp + Ch;
+    const acc0 = (Kh * (target - this.steer) + steerTorque - c * this.steerVel) / J;
+    const denom = 1 + dt * c / J + dt * dt * Kh / J;
+    this.steerVel = (this.steerVel + dt * acc0) / denom;
+    this.steer += this.steerVel * dt;
+    if (Math.abs(this.steer) > P.maxSteer) { this.steer = Math.sign(this.steer) * P.maxSteer; this.steerVel = 0; }
+
+    // ---------------- spin assist (pad / phone only) ----------------
+    const sa = inp.steerMode === 'wheel' ? 0 : (inp.spinAssist != null ? inp.spinAssist : P.spinAssist);
+    if (sa > 0 && spd > 5 && vFwd > 0) {
+      const over = Math.max(0, Math.abs(this.slipAngle) - 0.30);
+      const yawRate = V.dot(this.w, up);
+      if (over > 0) T = V.add(T, V.mul(up, -sa * 22000 * Math.min(1, over * 2) * yawRate));
+    }
+    // ---------------- aero ----------------
+    addForce(V.mul(this.v, -0.5 * 1.2 * P.cdA * spd), this.x);
+    addForce(V.mul(up, -0.5 * 1.2 * P.clA * vFwd * vFwd), this.x);
+
+    // ---------------- walls + body vs ground ----------------
+    this.wallHit = 0;
+    const corners = [[0.92, 0.3, 2.0], [-0.92, 0.3, 2.0], [0.92, 0.3, -1.98], [-0.92, 0.3, -1.98],
+                     [0.92, 1.0, 1.0], [-0.92, 1.0, 1.0], [0.9, 1.25, -0.4], [-0.9, 1.25, -0.4], [0, 1.3, -0.4], [0, 0.25, 0]];
+    for (const c of corners) {
+      const p = this.toWorld(c), vp = velAt(p);
+      if (wall) {
+        const wl = wall(p[0], p[2]);
+        if (wl && wl.d > 0) {
+          const nrm = [-wl.gx, 0, -wl.gz], vn = V.dot(vp, nrm);
+          const fn = Math.max(0, 260000 * wl.d - 16000 * vn);
+          const vt = V.madd(vp, nrm, -vn), vtl = V.len(vt);
+          addForce(V.add(V.mul(nrm, fn), vtl > 0.01 ? V.mul(vt, -0.35 * fn / vtl) : [0, 0, 0]), p);
+          this.wallHit = Math.max(this.wallHit, fn);
+        }
+      }
+      const gd = ground(p[0], p[2]);
+      const pen = gd.h - p[1];
+      if (pen > 0) {
+        const vn = V.dot(vp, gd.n), fn = Math.max(0, 200000 * pen - 9000 * vn);
+        const vt = V.madd(vp, gd.n, -vn), vtl = V.len(vt);
+        addForce(V.add(V.mul(gd.n, fn), vtl > 0.01 ? V.mul(vt, -0.6 * fn / vtl) : [0, 0, 0]), p);
+      }
+    }
+
+    // ---------------- integrate the body ----------------
+    this.v = V.madd(this.v, F, dt / m);
+    this.x = V.madd(this.x, this.v, dt);
+    const qi = Q.inv(this.q);
+    const wb = Q.rot(qi, this.w), tb = Q.rot(qi, T), I = P.inertia;
+    const Iw = [I[0] * wb[0], I[1] * wb[1], I[2] * wb[2]];
+    const gyro = V.cross(wb, Iw);
+    const wb2 = [wb[0] + dt * (tb[0] - gyro[0]) / I[0], wb[1] + dt * (tb[1] - gyro[1]) / I[1], wb[2] + dt * (tb[2] - gyro[2]) / I[2]];
+    this.w = Q.rot(this.q, wb2);
+    const wl = V.len(this.w);
+    if (wl > 1e-9) this.q = Q.norm(Q.mul(Q.axis(V.mul(this.w, 1 / wl), wl * dt), this.q));
+
+    // ---------------- telemetry + arcade drift boost ----------------
+    const vLat = V.dot(this.v, left);
+    const sa0 = spd > 2 ? Math.atan2(vLat, Math.abs(vFwd)) : 0;   // + = sliding left
+    const rate = (sa0 - (this.slipAngle || 0)) / dt;
+    this.slipRate = (this.slipRate || 0) + (clamp(rate, -20, 20) - (this.slipRate || 0)) * Math.min(1, dt * 25);
+    this.slipAngle = sa0;
+    this.airT = airborne === 4 ? this.airT + dt : 0;
+    const driftNow = spd > 9 && Math.abs(this.slipAngle) > 0.21 && airborne < 3 && !this.wantRev;
+    this.drift = driftNow ? Math.abs(this.slipAngle) : 0;
+    if (P.boost) {
+      if (driftNow) { this.driftT += dt; this.offDriftT = 0; this.boostCharge += dt * (0.6 + Math.min(1.2, Math.abs(this.slipAngle))) * Math.min(1, spd / 18); }
+      else if (this.boostCharge > 0) {
+        this.offDriftT += dt;
+        if (this.offDriftT > 0.22) {
+          const lvl = this.boostCharge > 4.2 ? 3 : this.boostCharge > 2.4 ? 2 : this.boostCharge > 1.1 ? 1 : 0;
+          if (lvl) { this.boostLevel = lvl; this.boostT = 0.55 + 0.35 * lvl; this.boostPower = 2600 + 1400 * lvl; this.onBoost && this.onBoost(lvl); }
+          this.boostCharge = 0; this.driftT = 0;
+        }
+      }
+      if (Math.abs(this.slipAngle) > 1.45 || spd < 5) { this.boostCharge = 0; this.driftT = 0; }
+      this.chargeLevel = this.boostCharge > 4.2 ? 3 : this.boostCharge > 2.4 ? 2 : this.boostCharge > 1.1 ? 1 : 0;
+    }
+  };
+
+  // run a frame of fixed substeps
+  Car.prototype.update = function (frameDt, inp, ground, wall) {
+    this.acc = (this.acc || 0) + Math.min(frameDt, 0.1);
+    const h = 1 / 360;
+    let n = 0;
+    while (this.acc >= h && n < 40) { this.step(h, inp, ground, wall); this.acc -= h; n++; }
+    return n;
+  };
+
+  const api = { Car, DEFAULT, V, Q, rotAxis };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Physics = api;
+})(typeof window !== 'undefined' ? window : globalThis);

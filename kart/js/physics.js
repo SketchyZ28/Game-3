@@ -105,6 +105,24 @@
     tempCurve: [[0, 0.96], [20, 0.98], [40, 0.99], [60, 1.0], [160, 1.0], [180, 0.99], [200, 0.98], [220, 0.96], [250, 0.93], [300, 0.86]],
     heatFriction: 0.045,                       // share of sliding power that heats the tread (AC FRICTION_K ~0.03-0.04)
     heatRolling: 0.004, surfCap: 170, coreCap: 2200, surfToCore: 9, coolAir: 11, coreCool: 2.5,
+    // suspension geometry ("nodes"). 'generic' = the simple sliding-pillar corners (roll centres on the road).
+    suspF: 'generic',                          // 'generic' | 'strut'  (MacPherson strut, like an E46 front)
+    suspR: 'generic',                          // 'generic' | 'solid'  (solid axle, torque arm + panhard bar)
+    linkForces: true,                          // forces through the links: roll-centre jacking, anti-dive, anti-squat
+    // strut, front view, metres from the hub centre (u = outboard, v = up). The strut axis is the kingpin,
+    // so it follows the KPI + scrub settings; these set where along it the top mount and ball joint sit.
+    strutTopV: 0.52, bjV: -0.19,               // strut top mount height / lower ball joint height
+    lcaU: -0.40, lcaV: -0.16,                  // lower control arm inner pivot (inboard, height)
+    antiDiveF: 0.10,                           // share of braking pitch the front links hold up (0..1)
+    bumpSteerF: 0.0,                           // rad of toe-in per m of bump (+ = toe-in on bump)
+    // solid rear axle
+    panhardH: 0.36,                            // panhard bar centre height above the road = rear roll centre, m
+    panhardAng: 0.0,                           // static bar angle, rad (+ = body end higher)
+    panhardLen: 1.15, panhardBody: -1,         // bar length; which side bolts to the body (-1 right, +1 left)
+    springTrackR: 0.68,                        // spring spacing on the axle / wheel track (less = less roll stiffness)
+    taLen: 1.20,                               // torque arm length, axle to front mount, m
+    lcaAngR: 0.03,                             // rear lower control arm angle, rad (+ = front end higher)
+    rollSteerR: 0.05,                          // rad of axle steer per rad of axle roll (+ = roll understeer)
     // drivetrain (rear-wheel drive, welded diff)
     torque: [[800, 230], [1500, 300], [2500, 370], [3500, 410], [4500, 430], [5500, 420], [6500, 390], [7300, 340], [7600, 0]],
     idle: 900, redline: 7300, launchRpm: 3200,
@@ -132,6 +150,47 @@
     slipLimit: 7.5,                            // pad/phone: rear wheels can spin at most this much faster than the road (m/s). 0 = off
   };
 
+  // ---------- MacPherson strut kinematics, front view ----------
+  // Bodies: strut top S and lower arm pivot A are fixed to the car. The ball joint B swings on the arm;
+  // the upright is rigid with the strut tube, so it always points from B at S. Solved once for the whole
+  // travel and kept as a table: camber change, KPI, scrub, track change and the roll-centre lever (tan psi).
+  function strutTable(P, r, halfT) {
+    const tk = Math.tan(P.kpi), gU = -P.scrub, gV = -r;
+    const onAxis = v => [gU - (v - gV) * tk, v];
+    const B0 = onAxis(P.bjV), S = onAxis(P.strutTopV), A = [P.lcaU, P.lcaV];
+    const n2 = a => { const l = Math.hypot(a[0], a[1]) || 1; return [a[0] / l, a[1] / l]; };
+    const Lab = Math.hypot(B0[0] - A[0], B0[1] - A[1]);
+    const frame = B => { const e = n2([S[0] - B[0], S[1] - B[1]]); return { e, n: [e[1], -e[0]] }; };
+    const f0 = frame(B0), H0 = [-B0[0], -B0[1]];
+    const hl = [H0[0] * f0.e[0] + H0[1] * f0.e[1], H0[0] * f0.n[0] + H0[1] * f0.n[1]];
+    const at = th => { const B = [A[0] + Lab * Math.cos(th), A[1] + Lab * Math.sin(th)], f = frame(B);
+      return { B, e: f.e, n: f.n, H: [B[0] + f.e[0] * hl[0] + f.n[0] * hl[1], B[1] + f.e[1] * hl[0] + f.n[1] * hl[1]] }; };
+    const phi0 = Math.atan2(f0.e[0], f0.e[1]);
+    const lo = -P.droop - 0.04, hi = P.bump + 0.04, N = 49, rows = [];
+    let th = Math.atan2(B0[1] - A[1], B0[0] - A[0]);
+    for (let i = 0; i < N; i++) {
+      const c = lo + (hi - lo) * i / (N - 1);
+      for (let it = 0; it < 12; it++) { const a = at(th), b = at(th + 1e-5), d = (b.H[1] - a.H[1]) / 1e-5; if (Math.abs(d) < 1e-9) break; th -= (a.H[1] - c) / d; }
+      const k = at(th), phi = Math.atan2(k.e[0], k.e[1]);
+      const vg = k.H[1] - r, ug = k.B[0] + k.e[0] * (vg - k.B[1]) / k.e[1];
+      // instant centre: lower arm line x line through S perpendicular to the strut
+      const d1 = [k.B[0] - A[0], k.B[1] - A[1]], d2 = k.n;
+      const det = d1[0] * d2[1] - d1[1] * d2[0];
+      let ic;
+      if (Math.abs(det) < 1e-6) ic = [A[0] - d1[0] * 1e3, A[1] - d1[1] * 1e3];
+      else { const t = ((S[0] - A[0]) * d2[1] - (S[1] - A[1]) * d2[0]) / det; ic = [A[0] + d1[0] * t, A[1] + d1[1] * t]; }
+      const cp = [k.H[0], vg];
+      const tanPsi = (ic[1] - cp[1]) / ((cp[0] - ic[0]) || 1e-6);
+      rows.push({ c, camber: phi - phi0, kpi: -phi, scrub: k.H[0] - ug, dTrack: k.H[0], tanPsi: clamp(tanPsi, -2, 2), rc: clamp(tanPsi * (cp[0] + halfT), -1, 2),
+        B: k.B, ic: [clamp(ic[0], -30, 30), clamp(ic[1], -30, 30)] });
+    }
+    const look = c => { const x = clamp((c - lo) / (hi - lo) * (N - 1), 0, N - 1.0001), i = Math.floor(x), f = x - i, a = rows[i], b = rows[i + 1];
+      const L = k => a[k] + (b[k] - a[k]) * f;
+      return { camber: L('camber'), kpi: L('kpi'), scrub: L('scrub'), dTrack: L('dTrack'), tanPsi: L('tanPsi'), rc: L('rc'),
+        B: [a.B[0] + (b.B[0] - a.B[0]) * f, a.B[1] + (b.B[1] - a.B[1]) * f], ic: [a.ic[0] + (b.ic[0] - a.ic[0]) * f, a.ic[1] + (b.ic[1] - a.ic[1]) * f] }; };
+    return { S, A, look, rows };
+  }
+
   function Car(opts) {
     const P = Object.assign({}, DEFAULT, opts || {});
     this.P = P;
@@ -158,6 +217,9 @@
         hubW: [0, 0, 0], cpW: [0, 0, 0], offset: [0, 0, 0], slipVel: 0, mu: 1, comp: 0,
       };
     });
+    this.trackR = P.wheels[2].pos[0] - P.wheels[3].pos[0];
+    if (P.suspF === 'strut') { this.strut = strutTable(P, this.W[0].r, this.trackF / 2); }
+    this.geo = {};
     this.reset([0, 0, 0], 0);
   }
 
@@ -173,7 +235,7 @@
     this.boostCharge = 0; this.boostLevel = 0; this.boostT = 0; this.boostPower = 0; this.driftT = 0; this.offDriftT = 0;
     this.drift = 0; this.slipAngle = 0; this.steerTorque = 0; this.jack = 0;
     this.wallHit = 0; this.bumpHit = 0; this.airT = 0;
-    for (const w of this.W) { w.tS = w.tC = P.ambient + 6; w.L = w.Lprev = w.Ls; w.omega = 0; w.kappa = 0; w.tanA = 0; w.steer = 0; w.Fz = w.staticLoad; }
+    for (const w of this.W) { w.tS = w.tC = P.ambient + 6; w.L = w.Lprev = w.Ls; w.omega = 0; w.kappa = 0; w.tanA = 0; w.steer = 0; w.Fz = w.staticLoad; w.fxB = 0; w.fyB = 0; w.V = 0; }
   };
 
   // model point -> world
@@ -214,11 +276,21 @@
 
     let steerTorque = 0, jackSum = 0, airborne = 0;
     const comps = [];
+    const solid = P.suspR === 'solid', strut = this.strut;
+    const axleRoll = solid ? ((this.W[2].Ls - this.W[2].L) - (this.W[3].Ls - this.W[3].L)) / this.trackR : 0;   // + = left side up into the body
     for (const w of this.W) {
+      const c0 = w.Ls - w.L;
+      if (strut && w.front) {                                      // strut: the kingpin moves with travel
+        const g = strut.look(c0); w.sg = g;
+        w.kAxis = V.norm([-w.side * Math.tan(g.kpi), 1, -Math.tan(P.caster)]);
+        w.gPt = [-w.side * g.scrub, -w.r, P.trail];
+      }
       w.steer = steerOf(w);
       // hub offset from the kingpin rotation (body coords, relative to the un-steered hub)
       let off = [0, 0, 0], wf = [0, 0, 1], ws = [1, 0, 0];
-      const toe = -w.side * (w.front ? P.toeF : P.toeR);            // toe-in turns each wheel's nose toward the middle
+      let toe = -w.side * (w.front ? P.toeF + P.bumpSteerF * c0 : P.toeR);   // toe-in turns each wheel's nose toward the middle
+      if (!w.front && solid) toe += -P.rollSteerR * axleRoll;       // the whole axle steers as it rolls
+      w.toeNow = toe;
       if (w.front) {
         const k = w.kAxis, g = w.gPt;
         const rel = rotAxis(V.mul(g, -1), k, w.steer);           // hub relative to the kingpin ground point, rotated
@@ -226,6 +298,7 @@
         wf = rotAxis([0, 0, 1], k, w.steer + toe);
         ws = rotAxis([1, 0, 0], k, w.steer + toe);
       } else if (toe) { wf = rotAxis(wf, [0, 1, 0], toe); ws = rotAxis(ws, [0, 1, 0], toe); }
+      void 0;
       // camber: static + gain with bump, rotated about the wheel's heading (applied after the strut is solved below)
       w.wfB0 = wf; w.wsB0 = ws;
       w.offset = off;
@@ -268,7 +341,10 @@
       w.n = n;
       {
         const comp = w.Ls - w.L;
-        const gam = (w.front ? P.camberF + P.camberGainF * comp : P.camberR + P.camberGainR * comp);
+        let gam;
+        if (w.front) gam = P.camberF + (strut ? strut.look(comp).camber : P.camberGainF * comp);
+        else if (solid) gam = P.camberR - w.side * axleRoll;         // the axle keeps both tyres square to the road
+        else gam = P.camberR + P.camberGainR * comp;
         w.camberB = gam;
         const phi = -w.side * gam;
         const upB = V.cross(wf, ws);
@@ -276,14 +352,45 @@
       }
     }
     // anti-roll bars (difference in compression left/right)
-    const arb = [(comps[0] - comps[1]) * P.arbF, (comps[2] - comps[3]) * P.arbR];
+    const arbRe = solid ? P.arbR - this.W[2].k * (1 - P.springTrackR * P.springTrackR) / 2 : P.arbR;
+    const arb = [(comps[0] - comps[1]) * P.arbF, (comps[2] - comps[3]) * arbRe];
     this.jack = jackSum / 2;
+    // ---- forces through the links (from last substep's tyre forces, body frame) ----
+    const hCG = P.com[1], hL = hCG / this.wb, G0 = this.geo;
+    const lf = P.linkForces;
+    G0.rcF = 0; G0.rcR = 0; G0.antiDive = 0; G0.antiSquat = 0; G0.panhard = 0;
+    for (const w of this.W) w.V = 0;
+    if (strut) {
+      const tF = P.antiDiveF * hL; G0.antiDive = P.antiDiveF;
+      let rcSum = 0;
+      for (const w of [this.W[0], this.W[1]]) {
+        const g = w.sg || strut.look(w.Ls - w.L);
+        rcSum += g.rc;
+        if (lf && w.contact) w.V = -w.side * w.fyB * g.tanPsi - w.fxB * tF;
+      }
+      G0.rcF = rcSum / 2;
+    }
+    if (solid) {
+      const RLw = this.W[2], RRw = this.W[3], cL = comps[2], cR = comps[3];
+      const xB = P.panhardBody * P.panhardLen / 2;
+      const cBody = (cL + cR) / 2 + (cL - cR) / this.trackR * xB;   // body end drop relative to the axle
+      const beta = P.panhardAng - cBody / P.panhardLen, rc = P.panhardH - cBody / 2;
+      const tanR = RLw.r / P.taLen + Math.tan(P.lcaAngR);
+      G0.rcR = rc; G0.panhard = beta; G0.antiSquat = tanR / hL;
+      if (lf) {
+        const Fy = RLw.fyB + RRw.fyB, Vnet = Fy * P.panhardBody * Math.tan(beta), m2 = Fy * rc / this.trackR;
+        if (RLw.contact) RLw.V = Vnet / 2 - m2 + RLw.fxB * tanR;
+        if (RRw.contact) RRw.V = Vnet / 2 + m2 + RRw.fxB * tanR;
+      }
+    }
+    for (const w of this.W) w.V = clamp(w.V, -1.5 * w.staticLoad, 1.5 * w.staticLoad);
+    G0.axleRoll = axleRoll;
 
     // ---------------- tyres ----------------
     for (const w of this.W) {
-      if (!w.contact) { w.fx = w.fy = 0; continue; }
+      if (!w.contact) { w.fx = w.fy = 0; w.fxB = w.fyB = 0; continue; }
       const sideK = w.side > 0 ? 1 : -1;
-      let fs = w.springF + (w.front ? arb[0] : arb[1]) * sideK;
+      let fs = w.springF + (w.front ? arb[0] : arb[1]) * sideK + w.V;
       fs = Math.max(0, fs);
       const n = w.n;
       const Fz = Math.max(0, fs * Math.max(0.2, V.dot(up, n)));
@@ -330,6 +437,7 @@
         w.tS = Math.min(w.tS, 320);
       }
       const Ft = V.add(V.mul(fg, fx), V.mul(sg, fy));
+      w.fxB = V.dot(Ft, fwd); w.fyB = V.dot(Ft, left);
       addForce(Ft, w.cpW);
       // aligning moment (pneumatic trail shrinks as the tyre slides)
       const tp = P.pneuTrail * Math.max(0, 1 - Math.abs(Math.atan(w.tanA)) / (2.2 * Math.atan(P.alphaPeak)));
@@ -574,7 +682,7 @@
     return n;
   };
 
-  const api = { Car, DEFAULT, V, Q, rotAxis };
+  const api = { Car, DEFAULT, V, Q, rotAxis, strutTable };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Physics = api;
 })(typeof window !== 'undefined' ? window : globalThis);

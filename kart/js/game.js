@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22g';
+const BUILD = '2026-12-22h';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -59,6 +59,19 @@ const TUNE = [
   ['zetaReb', 'Rebound damping', 0.1, 1.2, 0.02, 'raw', 'Suspension', 'Damping ratio when it extends.'],
   ['arbF', 'Front anti-roll bar', 0, 40000, 500, 'raw', 'Suspension', 'N/m. Stiffer front = more understeer.'],
   ['arbR', 'Rear anti-roll bar', 0, 40000, 500, 'raw', 'Suspension', 'N/m. Stiffer rear = more oversteer.'],
+  ['strutTopV', 'Strut top mount height', 300, 750, 5, 'mm', 'Geometry: front strut', 'Above the hub centre, along the kingpin line (set by KPI + scrub). Taller strut = less camber loss, roll centre moves less.'],
+  ['bjV', 'Lower ball joint height', -260, -80, 5, 'mm', 'Geometry: front strut', 'Below the hub centre. Lower ball joint (like a roll-centre adjuster) = higher roll centre, more camber gain.'],
+  ['lcaU', 'Lower arm inner pivot (inboard)', -700, -200, 5, 'mm', 'Geometry: front strut', 'From the hub centre. Longer arm = less camber and track change through travel.'],
+  ['lcaV', 'Lower arm inner pivot height', -260, -40, 5, 'mm', 'Geometry: front strut', 'Pivot higher than the ball joint = arm slopes down outward = higher roll centre. Lowering the car flattens it.'],
+  ['antiDiveF', 'Anti-dive', 0, 60, 1, 'pct', 'Geometry: front strut', 'Share of braking dive the arm angles hold up.'],
+  ['bumpSteerF', 'Bump steer', -0.6, 0.6, 0.02, 'raw', 'Geometry: front strut', 'Toe change per m of bump, rad (+ = toe-in on bump). Tie rod height vs the lower arm sets this.'],
+  ['panhardH', 'Panhard bar height (rear roll centre)', 150, 600, 5, 'mm', 'Geometry: solid axle', 'Centre of the bar above the road. Higher = less roll, more rear jacking, loosens the rear.'],
+  ['panhardAng', 'Panhard bar angle', -8, 8, 0.25, 'deg', 'Geometry: solid axle', '+ = body end higher. An angled bar pushes the body up in one direction and down in the other (left vs right turns feel different).'],
+  ['panhardLen', 'Panhard bar length', 800, 1500, 10, 'mm', 'Geometry: solid axle', 'Longer = the roll centre and bar angle move less as the axle travels.'],
+  ['springTrackR', 'Spring spacing on the axle', 40, 100, 1, 'pct', 'Geometry: solid axle', 'Spring spacing as a share of the wheel track. Springs sit inboard on an axle, so they resist roll less than they resist bumps.'],
+  ['taLen', 'Torque arm length', 700, 1800, 10, 'mm', 'Geometry: solid axle', 'Shorter = more anti-squat: the axle torque lifts the body and plants the tyres on launch (and holds the rear down on the brakes).'],
+  ['lcaAngR', 'Rear lower arm angle', -8, 8, 0.25, 'deg', 'Geometry: solid axle', '+ = front end higher. Adds to anti-squat.'],
+  ['rollSteerR', 'Axle roll steer', -0.3, 0.3, 0.01, 'raw', 'Geometry: solid axle', 'Axle steer per unit of axle roll (+ = roll understeer, steers the rear into the turn).'],
   ['yawInertia', 'Yaw inertia', 1100, 3200, 50, 'raw', 'Aero & balance', 'kg·m². More = calmer and easier to hold at speed, but slower to rotate. A fine line.'],
   ['finK', 'Fins / wing stability', 0, 10, 0.1, 'raw', 'Aero & balance', 'Weathervane: pulls the nose back in line with where you are going, stronger with speed. Rear-first it swings the car back around.'],
   ['aeroYawDamp', 'Aero yaw damping', 0, 60, 1, 'raw', 'Aero & balance', 'Air resisting rotation, grows with speed.'],
@@ -78,7 +91,7 @@ const saveSetup = () => Store.set('setup', setup);
 function carParams() {
   const P = {};
   for (const t of TUNE) if (setup[t[0]] != null && t[0] !== 'powerMul') P[t[0]] = setup[t[0]];
-  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch; P.thermal = setup.thermal !== false;
+  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch; P.thermal = setup.thermal !== false; P.suspF = setup.suspF || 'generic'; P.suspR = setup.suspR || 'generic'; P.linkForces = setup.linkForces !== false;
   P.torque = Physics.DEFAULT.torque.map(([r, t]) => [r * (setup.redline || 7300) / 7300, t * (setup.powerMul || 1)]);
   P.upRpm = (setup.redline || 7300) - 400; P.downRpm = Math.min(3400, (setup.redline || 7300) * 0.42);
   P.boost = settings.boost;
@@ -285,7 +298,7 @@ function applyPose(pose) {
   }
 }
 function livePose() {
-  return { x: car.x.slice(), q: car.q.slice(), wheels: car.W.map(w => ({ L: w.L, off: w.offset.slice(), steer: w.front ? w.steer : 0, toe: -w.side * (w.front ? car.P.toeF : car.P.toeR), camber: w.camberB || 0, spin: w.spin % (Math.PI * 2) })) };
+  return { x: car.x.slice(), q: car.q.slice(), wheels: car.W.map(w => ({ L: w.L, off: w.offset.slice(), steer: w.front ? w.steer : 0, toe: w.toeNow != null ? w.toeNow : -w.side * (w.front ? car.P.toeF : car.P.toeR), camber: w.camberB || 0, spin: w.spin % (Math.PI * 2) })) };
 }
 
 // ---------------------------------------------------------------- effects: smoke, sparks, flames, skids
@@ -429,7 +442,12 @@ function updateCamera(dt, pose) {
   const dir = spd > 3 ? flatF.clone().lerp(new THREE.Vector3(vel.x, 0, vel.z).normalize(), 0.45).normalize() : flatF;
   let want, look, fov = 62 + Math.min(14, spd * 0.25) + (car.boostT > 0 && !replay.on ? 8 : 0);
   const mode = settings.camera;
-  if (mode === 0 || mode === 1) {
+  if (settings.geoView && geo.cam > 0 && !replay.on) {          // geometry cams: fixed to the car, like a K&C rig
+    const C = [null, [[0, 0.5, 6.5], [0, 0.42, 0.9]], [[0, 0.55, -6.5], [0, 0.45, -1.1]], [[6.8, 0.7, 0], [0, 0.5, 0]], [[-2.6, 2.4, 3.6], [0, 0.4, 0.6]]][geo.cam];
+    const toW = v => new THREE.Vector3(...v).sub(new THREE.Vector3(...car.P.com)).applyQuaternion(q).add(p);
+    camera.position.copy(toW(C[0])); camera.up.copy(new THREE.Vector3(0, 1, 0).applyQuaternion(q)); camera.lookAt(toW(C[1]));
+    camera.up.set(0, 1, 0); fov = 34; camState.init = false;
+  } else if (mode === 0 || mode === 1) {
     const back = mode === 0 ? 6.4 : 9.5, up = mode === 0 ? 2.3 : 3.6;
     want = p.clone().addScaledVector(dir, -back).add(new THREE.Vector3(0, up, 0));
     look = p.clone().addScaledVector(dir, 3).add(new THREE.Vector3(0, 0.6, 0));
@@ -541,7 +559,7 @@ function updateHUD(dt) {
   $('ffbFill').style.left = (50 + Math.min(0, -ft) * 50) + '%'; $('ffbFill').style.width = Math.abs(ft) * 50 + '%';
   $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (settings.manual ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' : '');
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) $('flash').style.opacity = 0; }
-  updateTyreHud();
+  updateTyreHud(); updateGeoView();
   if (settings.telemetry) {
     const W = car.W;
     const row = (lab, f) => `<tr><td>${lab}</td>${W.map(f).map(v => `<td>${v}</td>`).join('')}</tr>`;
@@ -551,6 +569,106 @@ function updateHUD(dt) {
       ${row('camber °', w => ((w.leanG || 0) * w.side * -1 / DEG).toFixed(1))}${row('slip m/s', w => (w.slipVel || 0).toFixed(1))}${row('tyre °C', w => (w.tS || 0).toFixed(0) + '/' + (w.tC || 0).toFixed(0))}${row('temp grip', w => ((w.tGrip || 1) * 100).toFixed(1) + '%')}${row('grip', w => w.surf)}</table>
       <div>kingpin torque ${car.steerTorque.toFixed(0)} N·m · jacking (hub drop) ${(car.jack * 1000).toFixed(1)} mm · slide ${(car.slipAngle / DEG).toFixed(0)}° · ${car.rpm.toFixed(0)} rpm</div>`;
   } else $('telem').style.display = 'none';
+}
+
+// ---------------------------------------------------------------- geometry view (nodes + links on the car)
+const GEO_CAMS = ['your camera', 'front view', 'rear view', 'side view', 'front corner'];
+addEventListener('keydown', e => { if ((e.key === 'v' || e.key === 'V') && settings.geoView && !e.repeat) { geo.cam = (geo.cam + 1) % GEO_CAMS.length; flash('Geometry: ' + GEO_CAMS[geo.cam]); } });
+addEventListener('keydown', e => { if ((e.key === 'g' || e.key === 'G') && !e.repeat && !(e.target && /INPUT|SELECT/.test(e.target.tagName))) { settings.geoView = !settings.geoView; saveSettings(); } });
+const geo = { group: null, lines: null, pts: null, panel: null, xray: false, cam: 0 };
+const GEO_MAX = 160;
+function geoInit() {
+  geo.group = new THREE.Group(); geo.group.renderOrder = 999; carRoot.add(geo.group);
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(GEO_MAX * 6), 3));
+  lg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(GEO_MAX * 6), 3));
+  geo.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, toneMapped: false }));
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(GEO_MAX * 3), 3));
+  pg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(GEO_MAX * 3), 3));
+  geo.pts = new THREE.Points(pg, new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true, toneMapped: false }));
+  geo.lines.renderOrder = geo.pts.renderOrder = 999; geo.lines.frustumCulled = geo.pts.frustumCulled = false;
+  geo.group.add(geo.lines, geo.pts);
+  geo.panel = document.createElement('div');
+  geo.panel.style.cssText = 'position:fixed;right:8px;top:190px;font:11px/1.4 ui-monospace,monospace;color:#e8f4ff;background:rgba(0,0,0,.55);padding:8px 10px;border-radius:8px;pointer-events:none;z-index:6;white-space:pre';
+  document.body.appendChild(geo.panel);
+  if (document.body.classList.contains('touch')) { geo.panel.style.pointerEvents = 'auto'; geo.panel.addEventListener('click', () => { geo.cam = (geo.cam + 1) % GEO_CAMS.length; }); }
+}
+function setXray(on) {
+  if (geo.xray === on || !modelReady) return; geo.xray = on;
+  const wheelSet = new Set(); wheelNodes.concat(caliperNodes).forEach(n => n && n.traverse(o => wheelSet.add(o)));
+  carRoot.traverse(o => { if (!o.isMesh || wheelSet.has(o) || o === geo.lines) return;
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (on) { m.userData.x = [m.transparent, m.opacity, m.depthWrite]; m.transparent = true; m.opacity = 0.18; m.depthWrite = false; }
+      else if (m.userData.x) { [m.transparent, m.opacity, m.depthWrite] = m.userData.x; } m.needsUpdate = true; }); });
+}
+const GC = { king: [1, 0.85, 0.2], arm: [0.3, 0.9, 1], body: [1, 1, 1], rc: [1, 0.3, 0.9], ic: [1, 0.55, 0.9], force: [1, 0.5, 0.1], up: [0.4, 1, 0.4], axle: [0.75, 0.75, 0.8], cg: [1, 1, 0.3] };
+function updateGeoView() {
+  const on = !!settings.geoView && !panel;
+  if (!geo.group) { if (!on) return; geoInit(); }
+  geo.group.visible = on; geo.panel.style.display = on ? 'block' : 'none'; setXray(on);
+  if (!on) return;
+  const P = car.P, W = car.W, lp = geo.lines.geometry.attributes.position.array, lc = geo.lines.geometry.attributes.color.array;
+  const pp = geo.pts.geometry.attributes.position.array, pc = geo.pts.geometry.attributes.color.array;
+  let nl = 0, np = 0;
+  const L = (a, b, c) => { if (nl >= GEO_MAX) return; lp.set(a, nl * 6); lp.set(b, nl * 6 + 3); lc.set(c, nl * 6); lc.set(c, nl * 6 + 3); nl++; };
+  const Pt = (a, c) => { if (np >= GEO_MAX) return; pp.set(a, np * 3); pc.set(c, np * 3); np++; };
+  // model-space helpers: a front-view point (u outboard, v up) relative to a wheel's static hub
+  const fv = (w, u, v) => [w.hub0[0] + w.side * u, w.hub0[1] + v, w.hub0[2]];
+  const hubNow = w => [w.mount[0] + w.offset[0], w.mount[1] - w.L + w.offset[1], w.mount[2] + w.offset[2]];
+  const ground = 0;   // model origin is on the road at static ride
+  for (const w of W) {
+    const h = hubNow(w), comp = w.Ls - w.L, cp = [h[0], h[1] - w.r, h[2]];
+    if (w.front && car.strut) {
+      const g = car.strut.look(comp), S = fv(w, car.strut.S[0], car.strut.S[1]), A = fv(w, car.strut.A[0], car.strut.A[1]), B = fv(w, g.B[0], g.B[1]);
+      L(S, B, GC.king); L(A, B, GC.arm); L(B, h, GC.arm); Pt(S, GC.king); Pt(B, GC.arm); Pt(A, GC.body);
+      // kingpin line down to the road, instant centre, roll-centre line
+      const e = [S[0] - B[0], S[1] - B[1]], t = (B[1] - cp[1]) / (e[1] || 1e-6); L(B, [B[0] - e[0] * t, cp[1], B[2]], GC.king);
+      const ic = fv(w, g.ic[0], g.ic[1]); if (Math.abs(g.ic[0]) < 6 && Math.abs(g.ic[1]) < 4) { Pt(ic, GC.ic); L(cp, ic, GC.ic); }
+    } else if (w.front) {
+      const k = w.kAxis, gp = [w.hub0[0] + w.gPt[0], w.hub0[1] + w.gPt[1] + comp, w.hub0[2] + w.gPt[2]];
+      L(gp, [gp[0] + k[0] * 0.75, gp[1] + k[1] * 0.75, gp[2] + k[2] * 0.75], GC.king);
+      L([w.mount[0], w.mount[1], w.mount[2]], h, GC.arm); Pt(w.mount, GC.body);
+    } else if (P.suspR !== 'solid') { L([w.mount[0], w.mount[1], w.mount[2]], h, GC.arm); Pt(w.mount, GC.body); }
+    Pt(h, GC.axle);
+    // tyre force (orange) and link force (green) at the contact patch
+    if (w.contact) {
+      const s = 1 / 6000; L(cp, [cp[0] + w.fyB * s, cp[1], cp[2] + w.fxB * s], GC.force);
+      if (Math.abs(w.V) > 30) L(cp, [cp[0], cp[1] + w.V * s * 2, cp[2]], GC.up);
+    }
+  }
+  const zF = W[0].hub0[2], zR = W[2].hub0[2];
+  if (P.suspR === 'solid') {
+    const hl = hubNow(W[2]), hr = hubNow(W[3]), mid = [(hl[0] + hr[0]) / 2, (hl[1] + hr[1]) / 2, (hl[2] + hr[2]) / 2];
+    L(hl, hr, GC.axle);
+    // springs on the axle
+    const sx = car.trackR / 2 * P.springTrackR, dy = (hl[1] - hr[1]) / car.trackR;
+    for (const sd of [1, -1]) { const ax = [sd * sx, mid[1] + dy * sd * sx, mid[2]]; L(ax, [sd * sx, W[2].mount[1], mid[2]], GC.up); Pt([sd * sx, W[2].mount[1], mid[2]], GC.body); }
+    // panhard bar: body end fixed to the body, axle end rides on the axle
+    const b = P.panhardBody, half = P.panhardLen / 2, zP = mid[2] - 0.12;
+    const bodyEnd = [b * half, P.panhardH + half * Math.tan(P.panhardAng), zP];
+    const axleEnd = [-b * half, mid[1] - W[2].r + P.panhardH - half * Math.tan(P.panhardAng) + dy * (-b * half), zP];
+    L(bodyEnd, axleEnd, GC.arm); Pt(bodyEnd, GC.body); Pt(axleEnd, GC.arm);
+    // torque arm to its front mount
+    const front = [0.12, mid[1] + 0.06, mid[2] + P.taLen]; L([0.12, mid[1] + 0.08, mid[2]], front, GC.arm); Pt(front, GC.body);
+  }
+  // roll centres, roll axis, CG
+  const rcF = [0, ground + (car.geo.rcF || 0), zF], rcR = [0, ground + (car.geo.rcR || 0), zR];
+  Pt(rcF, GC.rc); Pt(rcR, GC.rc); L(rcF, rcR, GC.rc); Pt(P.com, GC.cg);
+  geo.lines.geometry.setDrawRange(0, nl * 2); geo.pts.geometry.setDrawRange(0, np);
+  geo.lines.geometry.attributes.position.needsUpdate = geo.lines.geometry.attributes.color.needsUpdate = true;
+  geo.pts.geometry.attributes.position.needsUpdate = geo.pts.geometry.attributes.color.needsUpdate = true;
+  // numbers
+  const g = car.geo, d = v => (v / DEG).toFixed(1) + '°', mm = v => (v * 1000).toFixed(0) + ' mm';
+  const camb = W.map(w => d(w.camberB || 0)).join(' ');
+  let t = `GEOMETRY  ${P.suspF === 'strut' ? 'strut' : 'simple'} / ${P.suspR === 'solid' ? 'solid axle' : 'independent'}  links ${P.linkForces ? 'on' : 'off'}\n`;
+  t += `camber FL FR RL RR  ${camb}\n`;
+  if (car.strut) { const a = car.strut.look(W[0].Ls - W[0].L), b = car.strut.look(W[1].Ls - W[1].L); t += `KPI  ${d(a.kpi)} ${d(b.kpi)}   scrub ${mm(a.scrub)} ${mm(b.scrub)}\n`; }
+  t += `roll centre  F ${mm(g.rcF || 0)}  R ${mm(g.rcR || 0)}\n`;
+  if (P.suspR === 'solid') t += `panhard ${d(g.panhard || 0)}  axle roll ${d(g.axleRoll || 0)}  anti-squat ${((g.antiSquat || 0) * 100).toFixed(0)}%\n`;
+  if (car.strut) t += `anti-dive ${((g.antiDive || 0) * 100).toFixed(0)}%\n`;
+  t += `link force (N) ${W.map(w => (w.V || 0).toFixed(0)).join(' ')}\n`;
+  t += `yellow kingpin · blue arms · pink roll centres\norange tyre force · green link/spring\nV: ${GEO_CAMS[geo.cam]} (cycle)`;
+  geo.panel.textContent = t;
 }
 
 // tyre temperature widget: four little tyres, blue cold -> green working -> red overheated
@@ -630,7 +748,13 @@ function buildGarage() {
     <label>Final drive <input data-nav id="gbFinal" type="number" step="0.01" value="${setup.final}"></label>
     <label class="chk"><input data-nav type="checkbox" id="hbClutch" ${setup.hbClutch ? 'checked' : ''}> Clutch in with the e-brake</label>
     <label class="chk"><input data-nav type="checkbox" id="thermal" ${setup.thermal !== false ? 'checked' : ''}> Tyre temperatures (grip curve from the AC Camaro's semi-slicks: a little down cold, flat 60–160 °C, fades when cooked)</label>
-    <div class="help" id="gbInfo"></div>`;
+    <div class="help" id="gbInfo"></div>
+    <h3>Suspension type</h3>
+    <label>Front <select data-nav id="suspF"><option value="generic" ${setup.suspF !== 'strut' ? 'selected' : ''}>Simple corners (camber gain slider)</option><option value="strut" ${setup.suspF === 'strut' ? 'selected' : ''}>MacPherson strut (E46-style)</option></select></label>
+    <label>Rear <select data-nav id="suspR"><option value="generic" ${setup.suspR !== 'solid' ? 'selected' : ''}>Independent (simple corners)</option><option value="solid" ${setup.suspR === 'solid' ? 'selected' : ''}>Solid axle, torque arm + panhard bar</option></select></label>
+    <label class="chk"><input data-nav type="checkbox" id="linkForces" ${setup.linkForces !== false ? 'checked' : ''}> Forces through the links (roll-centre jacking, anti-dive, anti-squat)</label>
+    <button data-nav id="presetCamaro">Preset: my Camaro (strut front, torque arm + panhard rear)</button>
+    <div class="help">Geometry view (Settings, or G) draws the nodes on the car while you drive. The geometry sliders only do something with the matching type above.</div>`;
   for (const t of TUNE) {
     if (t[6] !== grp) { grp = t[6]; html += `<h3>${grp}</h3>`; }
     const d = D[t[5]], v = setup[t[0]] != null ? setup[t[0]] : (t[0] === 'powerMul' ? 1 : Physics.DEFAULT[t[0]]);
@@ -644,6 +768,10 @@ function buildGarage() {
   $('gbFinal').addEventListener('change', e => { const f = +e.target.value; if (f > 1 && f < 8) setup.final = f; info(); });
   $('hbClutch').addEventListener('change', e => setup.hbClutch = e.target.checked);
   $('thermal').addEventListener('change', e => setup.thermal = e.target.checked);
+  $('suspF').addEventListener('change', e => setup.suspF = e.target.value);
+  $('suspR').addEventListener('change', e => setup.suspR = e.target.value);
+  $('linkForces').addEventListener('change', e => setup.linkForces = e.target.checked);
+  $('presetCamaro').addEventListener('click', () => { Object.assign(setup, { suspF: 'strut', suspR: 'solid', linkForces: true, camberR: 0 }); buildGarage(); });
   info();
 }
 function buildControls() {
@@ -707,6 +835,7 @@ function buildSettings() {
     <label>Speed units ${opt('sUnits', settings.units, [['mph', 'mph'], ['kmh', 'km/h']])}</label>
     <label>Graphics ${opt('sQual', settings.quality, [['low', 'Low (phones)'], ['high', 'High']])}</label><div class="help">Graphics changes apply after a reload.</div>
     <label class="chk"><input data-nav type="checkbox" id="sTel" ${settings.telemetry ? 'checked' : ''}> Telemetry (wheel loads, camber, jacking...)</label>
+ <label class="chk"><input data-nav type="checkbox" id="sGeo" ${settings.geoView ? 'checked' : ''}> Geometry view: suspension + steering nodes, x-ray body (key G)</label>
     <label class="chk"><input data-nav type="checkbox" id="sTyre" ${settings.tyreHud !== false ? 'checked' : ''}> Tyre temperature lights</label>
     <label class="chk"><input data-nav type="checkbox" id="sMini" ${settings.minimap ? 'checked' : ''}> Minimap</label>
     <label>Engine sound ${opt('sEng', Sound.cfg.engine, [['vtwin', 'V-twin (lumpy, throaty)'], ['v8', 'V8']])}</label>
@@ -719,6 +848,7 @@ function buildSettings() {
   on('sUnits', 'change', e => { settings.units = e.target.value; saveSettings(); });
   on('sQual', 'change', e => { settings.quality = e.target.value; saveSettings(); });
   on('sTel', 'change', e => { settings.telemetry = e.target.checked; saveSettings(); });
+  on('sGeo', 'change', e => { settings.geoView = e.target.checked; saveSettings(); });
   on('sTyre', 'change', e => { settings.tyreHud = e.target.checked; saveSettings(); });
   on('sMini', 'change', e => { settings.minimap = e.target.checked; saveSettings(); });
   on('sVol', 'input', e => Sound.set('vol', +e.target.value));

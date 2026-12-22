@@ -396,11 +396,14 @@
     if (padMode && P.speedSens > 0) target /= 1 + (Math.max(0, vFwd) / P.speedSens) ** 2;
     const assist = padMode ? (inp.counterAssist != null ? inp.counterAssist : P.counterAssist) : 0;
     if (assist > 0 && spd > 4 && vFwd > 0) {
-      const sl = Math.min(1, Math.abs(this.slipAngle) / 0.5);
-      // counter-steer toward where the car is going, leading the slide by how fast it's changing
-      // (unwinds early when the rear grips again, so it doesn't fishtail)
+      // only once it's really sliding (past ~9 deg): counter-steer toward where the car is going,
+      // leading the slide by how fast it's changing (unwinds early when the rear grips, no fishtail).
+      // Your own steering always keeps at least half its say, so the car still turns where you point it.
+      const over = Math.max(0, Math.abs(this.slipAngle) - 0.16);
+      const sl = Math.min(1, over / 0.4);
       const lead = this.slipAngle + P.assistLead * (this.slipRate || 0);
-      target = target * (1 - 0.55 * sl * assist) + assist * 0.85 * lead * Math.min(1, (spd - 4) / 6);
+      const catchK = assist * 0.85 * Math.min(1, over / 0.12) * Math.min(1, (spd - 4) / 6);
+      target = target * (1 - 0.5 * sl * assist) + catchK * lead;
       target = clamp(target, -P.maxSteer, P.maxSteer);
     }
     let Kh, Ch;

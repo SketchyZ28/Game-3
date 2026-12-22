@@ -103,17 +103,20 @@ const Input = (function () {
     return clamp(-(d * 180 / Math.PI) / tilt.range, -1, 1);
   }
 
-  // ---------------- wheel setup wizard ----------------
-  // steps: steer left, steer right, gas, brake, e-brake (axis or button), clutch (optional)
+  // ---------------- wheel / rig setup wizard ----------------
+  // A "rig" can be several USB devices: e.g. wheel base + separate pedals + a USB e-brake.
+  // Each step watches EVERY connected device and remembers which one (and which axis / button) moved.
+  const rig = Store.get('rig', null);                           // { steer:{dev,i,left,right,min,max,inv}, gas:{dev,type,i,rest,full}, brake, hb, clutch, degrees }
+  let rigMap = rig;
   let wiz = null;
-  function wizardStart(padIndex) {
-    const g = pads().find(p => p.index === padIndex) || pads().find(isWheel) || pads()[0];
-    if (!g) return null;
-    wiz = { id: g.id, index: g.index, step: 0, base: g.axes.slice(), bbase: g.buttons.map(b => b.value || 0), map: Object.assign({ degrees: 900 }, wheelMaps[g.id] || {}), hold: 0, cand: null };
+  const snap = () => { const o = {}; for (const g of pads()) o[g.id + '#' + g.index] = { id: g.id, axes: g.axes.slice(), b: g.buttons.map(x => x.value || (x.pressed ? 1 : 0)) }; return o; };
+  function wizardStart() {
+    if (!pads().length) return null;
+    wiz = { step: 0, base: snap(), map: Object.assign({ degrees: 900 }, rigMap || {}), hold: 0, cand: null };
     return wiz;
   }
   const WIZ = [
-    ['steerL', 'Turn the wheel all the way LEFT and hold it'],
+    ['steerL', 'Turn the WHEEL all the way LEFT and hold it'],
     ['steerR', 'Now all the way RIGHT and hold it'],
     ['gas', 'Press the GAS pedal all the way down'],
     ['brake', 'Press the BRAKE pedal all the way down'],
@@ -121,31 +124,46 @@ const Input = (function () {
   ];
   function wizardTick() {
     if (!wiz) return null;
-    const g = pads().find(p => p.index === wiz.index); if (!g) return wiz;
     const [key] = WIZ[wiz.step];
-    // biggest move from the starting position
-    let best = -1, bi = -1, bv = 0, isBtn = false;
-    g.axes.forEach((v, i) => { const d = Math.abs(v - wiz.base[i]); if (d > best) { best = d; bi = i; bv = v; } });
-    g.buttons.forEach((b, i) => { const v = b.value || (b.pressed ? 1 : 0); if (v - wiz.bbase[i] > 0.6 && 0.9 > best) { best = 0.9; bi = i; bv = v; isBtn = true; } });
-    const need = key === 'hb' ? 0.5 : 0.45;
-    if (best > need) {
-      if (wiz.cand && wiz.cand.i === bi && wiz.cand.btn === isBtn) wiz.hold++; else { wiz.cand = { i: bi, btn: isBtn }; wiz.hold = 0; }
-      if (wiz.hold > 30) {                    // held ~0.5 s
-        if (key === 'steerL') wiz.map.steer = { i: bi, steer: true, left: bv, center: wiz.base[bi] };
-        else if (key === 'steerR') { const s = wiz.map.steer || { i: bi, steer: true, left: -1 }; s.right = bv; s.min = Math.min(s.left, bv); s.max = Math.max(s.left, bv); s.inv = s.left > bv; wiz.map.steer = s; }
-        else if (isBtn) wiz.map[key] = { type: 'button', i: bi };
-        else wiz.map[key] = { type: 'axis', i: bi, rest: wiz.base[bi], full: bv };
-        wiz.step++; wiz.hold = 0; wiz.cand = null;
-        wiz.base = g.axes.slice(); wiz.bbase = g.buttons.map(b => b.value || 0);
-        if (wiz.step >= WIZ.length) { wheelMaps[wiz.id] = wiz.map; Store.set('wheelMaps', wheelMaps); const done = wiz; wiz = null; done.done = true; return done; }
+    let best = 0, hit = null;
+    for (const g of pads()) {
+      const k = g.id + '#' + g.index, base = wiz.base[k]; if (!base) { wiz.base[k] = { id: g.id, axes: g.axes.slice(), b: g.buttons.map(x => x.value || 0) }; continue; }
+      g.axes.forEach((v, i) => { const d = Math.abs(v - base.axes[i]); if (d > best) { best = d; hit = { dev: g.id, i, v, rest: base.axes[i], btn: false }; } });
+      g.buttons.forEach((x, i) => { const v = x.value || (x.pressed ? 1 : 0); if (v - base.b[i] > 0.6 && best < 0.9) { best = 0.9; hit = { dev: g.id, i, v, btn: true }; } });
+    }
+    if (hit && best > 0.45) {
+      if (wiz.cand && wiz.cand.dev === hit.dev && wiz.cand.i === hit.i && wiz.cand.btn === hit.btn) wiz.hold++; else { wiz.cand = hit; wiz.hold = 0; }
+      if (wiz.hold > 30) {
+        const m = wiz.map;
+        if (key === 'steerL') m.steer = { dev: hit.dev, i: hit.i, left: hit.v };
+        else if (key === 'steerR') { const st = m.steer && m.steer.dev === hit.dev && m.steer.i === hit.i ? m.steer : { dev: hit.dev, i: hit.i, left: -hit.v }; st.right = hit.v; st.min = Math.min(st.left, st.right); st.max = Math.max(st.left, st.right); st.inv = st.left > st.right; m.steer = st; }
+        else if (hit.btn) m[key] = { dev: hit.dev, type: 'button', i: hit.i };
+        else m[key] = { dev: hit.dev, type: 'axis', i: hit.i, rest: hit.rest, full: hit.v };
+        wiz.step++; wiz.hold = 0; wiz.cand = null; wiz.base = snap();
+        if (wiz.step >= WIZ.length) return finish();
       }
     } else { wiz.hold = 0; wiz.cand = null; }
     return wiz;
   }
-  function wizardSkip() { if (!wiz) return; wiz.step++; wiz.hold = 0; if (wiz.step >= WIZ.length) { wheelMaps[wiz.id] = wiz.map; Store.set('wheelMaps', wheelMaps); wiz = null; } }
+  function finish() { rigMap = wiz.map; Store.set('rig', rigMap); const d = wiz; wiz = null; d.done = true; return d; }
+  function wizardSkip() { if (!wiz) return; wiz.step++; wiz.hold = 0; wiz.base = snap(); if (wiz.step >= WIZ.length) finish(); }
   function wizardCancel() { wiz = null; }
   function wizardText() { return wiz ? WIZ[wiz.step][1] : ''; }
-  function wheelSetting(id, k, v) { const m = wheelMaps[id] || (wheelMaps[id] = {}); if (v === undefined) return m[k]; m[k] = v; Store.set('wheelMaps', wheelMaps); }
+  function rigSetting(k, v) { if (!rigMap) rigMap = {}; if (v === undefined) return rigMap[k]; rigMap[k] = v; Store.set('rig', rigMap); }
+  const rigDevs = () => rigMap ? new Set(['steer', 'gas', 'brake', 'hb'].map(k => rigMap[k] && rigMap[k].dev).filter(Boolean)) : new Set();
+  function readRig() {
+    const byId = {}; for (const g of pads()) if (!byId[g.id]) byId[g.id] = g;
+    const val = m => {
+      if (!m) return 0; const g = byId[m.dev]; if (!g) return 0;
+      if (m.type === 'button') { const b = g.buttons[m.i]; return b ? (b.value || (b.pressed ? 1 : 0)) : 0; }
+      const raw = g.axes[m.i]; if (raw == null) return 0;
+      return clamp((raw - m.rest) / ((m.full - m.rest) || 1), 0, 1);
+    };
+    let st = 0;
+    const s = rigMap.steer, gs = s && byId[s.dev];
+    if (gs && gs.axes[s.i] != null) { const c = (s.min + s.max) / 2, h = (s.max - s.min) / 2 || 1; st = clamp((gs.axes[s.i] - c) / h, -1, 1); if (!s.inv) st = -st; }
+    return { steer: st, throttle: val(rigMap.gas), brake: val(rigMap.brake), handbrake: val(rigMap.hb), wheel: true, id: 'rig', deg: rigMap.degrees || 900 };
+  }
 
   // ---------------- per-frame poll ----------------
   const out = { steer: 0, throttle: 0, brake: 0, handbrake: 0, steerMode: 'pad', taps: {}, device: 'keyboard', wheelDeg: 0 };
@@ -164,7 +182,14 @@ const Input = (function () {
 
     // gamepads + wheels
     let pad = null, padSrc = null;
+    const rd = rigDevs(); let rigAct = false;
     for (const g of pads()) {
+      if (rd.has(g.id)) {                                   // part of the wheel rig: read together below
+        const p = prev[g.index] || (prev[g.index] = { axes: g.axes.slice(), b: g.buttons.map(() => 0) });
+        g.axes.forEach((v, i) => { if (Math.abs(v - (p.axes[i] || 0)) > 0.03) rigAct = true; });
+        g.buttons.forEach((b, i) => { const v = b.value || (b.pressed ? 1 : 0); if (v > 0.5 && p.b[i] <= 0.5) { rigAct = true; if (i === 9 || i === 8) taps.pause = 1; } p.b[i] = v; });
+        p.axes = g.axes.slice(); continue;
+      }
       const p = prev[g.index] || (prev[g.index] = { axes: g.axes.slice(), b: g.buttons.map(() => 0) });
       let act = 0;
       g.axes.forEach((v, i) => { act = Math.max(act, Math.abs(v - (p.axes[i] || 0))); });
@@ -189,6 +214,8 @@ const Input = (function () {
       if (act > 0.25 || r.throttle > 0.3 || r.brake > 0.3) { last = 'pad' + g.index; }
       if (last === 'pad' + g.index) { pad = r; padSrc = g; }
     }
+    if (rigAct) last = 'rig';
+    if (last === 'rig' && rigMap) { pad = readRig(); }
     let src;
     if (pad) { src = pad; out.device = pad.wheel ? 'wheel' : 'pad'; out.padId = pad.id; }
     else if (last === 'touch') { src = { steer: tilt.on ? tiltSteer() : touch.steer, throttle: touch.gas, brake: touch.brake, handbrake: touch.hb }; out.device = 'touch'; }
@@ -202,5 +229,5 @@ const Input = (function () {
   }
 
   return { poll, pads, isWheel, buildTouch, showTouch, isTouch, tilt, tiltEnable, tiltOff, tiltCenter, touchSettings: tset,
-           wizardStart, wizardTick, wizardSkip, wizardCancel, wizardText, wheelMaps, wheelSetting, WIZ, get last() { return last; } };
+           wizardStart, wizardTick, wizardSkip, wizardCancel, wizardText, wheelMaps, rigSetting, get rig() { return rigMap; }, rigDevs, WIZ, get last() { return last; } };
 })();

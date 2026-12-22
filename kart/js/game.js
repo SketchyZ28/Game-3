@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const BUILD = '2026-12-22a';
+const BUILD = '2026-12-22b';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -18,8 +18,8 @@ const settings = Object.assign({
 }, Store.get('settings', {}));
 const saveSettings = () => Store.set('settings', settings);
 const ASSISTS = {
-  arcade: { counterAssist: 1.0, spinAssist: 0.6, slipLimit: 7.5, label: 'Arcade: counter-steer + spin catch + wheelspin limit' },
-  sport: { counterAssist: 0.5, spinAssist: 0.25, slipLimit: 11, label: 'Sport: lighter help' },
+  arcade: { counterAssist: 1.0, spinAssist: 0.6, slipLimit: 3.5, label: 'Arcade: counter-steer + spin catch + wheelspin limit' },
+  sport: { counterAssist: 0.5, spinAssist: 0.25, slipLimit: 7, label: 'Sport: lighter help' },
   sim: { counterAssist: 0, spinAssist: 0, slipLimit: 0, label: 'Sim: no help at all' },
 };
 
@@ -616,16 +616,16 @@ function buildControls() {
     <button data-nav data-act="tilt">${Input.tilt.on ? 'Tilt steering: ON (tap to turn off)' : 'Tilt steering: off (tap to turn on)'}</button>
     <h3>Connected</h3>`;
   if (!pads.length) html += '<div class="help">No controllers or wheels found yet. Press a button on one.</div>';
-  for (const g of pads) {
-    const w = Input.isWheel(g), m = Input.wheelMaps[g.id];
-    html += `<div class="dev"><b>${w ? 'Wheel' : 'Controller'}</b> ${g.id.slice(0, 60)}<br>${w ? (m && m.steer ? 'set up ✓' : 'not set up yet') : ''}
-      <button data-nav data-act="wizard" data-pad="${g.index}">${w ? 'Set up this wheel' : 'Use as a wheel (set up)'}</button></div>`;
-  }
+  for (const g of pads) html += `<div class="dev"><b>${Input.rigDevs().has(g.id) ? 'Rig' : Input.isWheel(g) ? 'Wheel' : 'Controller'}</b> ${g.id.slice(0, 70)}</div>`;
+  const rg = Input.rig;
+  html += `<div class="help">Wheel rig: ${rg && rg.steer ? 'set up ✓ (steering ' + (rg.steer.dev || '').slice(0, 24) + (rg.gas ? ', gas ' + rg.gas.dev.slice(0, 18) : '') + (rg.hb ? ', e-brake ' + rg.hb.dev.slice(0, 18) : '') + ')' : 'not set up yet'}.
+    The wheel, pedals and e-brake can each be a different USB device; setup finds them as you move them.</div>
+    <button data-nav data-act="wizard">Set up wheel / pedals / e-brake</button>`;
   html += `<h3>Wheel options</h3>
-    <label>Wheel rotation (degrees lock to lock) <input data-nav type="number" id="wDeg" step="10" min="180" max="1440" value="${(pads.find(Input.isWheel) && Input.wheelSetting(pads.find(Input.isWheel).id, 'degrees')) || 900}"></label>
+    <label>Wheel rotation (degrees lock to lock, match your wheel's software) <input data-nav type="number" id="wDeg" step="10" min="180" max="2520" value="${Input.rigSetting('degrees') || 900}"></label>
     <label>Steering ratio (0 = full lock at full wheel turn) <input data-nav type="number" id="wRatio" step="0.5" min="0" max="30" value="${settings.wheelRatio}"></label>
     <h3>Force feedback (beta)</h3>
-    <div class="help">Browsers can't drive wheel motors normally. On Chrome or Edge on a computer this can talk straight to Logitech G25 / G27 / G29 / Driving Force GT wheels. It sends the real steering torque from the kingpins: self-centring, jacking load, the tug when the fronts slide.
+    <div class="help">Browsers can't drive wheel motors normally. On Chrome or Edge on a computer this can talk straight to Logitech G25 / G27 / G29 / Driving Force GT wheels (Moza support is next). It sends the real steering torque from the kingpins: self-centring, jacking load, the tug when the fronts slide.
     Other wheels still drive fine, just without force. Status: ${FFB.status}</div>
     <button data-nav data-act="ffb">${FFB.on ? 'Wheel FFB connected' : 'Connect wheel FFB'}</button>
     <label>FFB strength <input data-nav type="range" id="ffbGain" min="0" max="1.5" step="0.05" value="${FFB.cfg.gain}"></label>
@@ -636,7 +636,7 @@ function buildControls() {
     <label>Strength <input data-nav type="range" id="hStr" min="1" max="3" step="1" value="${Haptics.cfg.strength}"></label>`;
   $('controlsBody').innerHTML = html;
   const on = (id, ev, f) => { const e = $(id); if (e) e.addEventListener(ev, f); };
-  on('wDeg', 'change', e => { const w = pads.find(Input.isWheel); if (w) Input.wheelSetting(w.id, 'degrees', +e.target.value); });
+  on('wDeg', 'change', e => Input.rigSetting('degrees', +e.target.value));
   on('wRatio', 'change', e => { settings.wheelRatio = +e.target.value; saveSettings(); });
   on('ffbGain', 'input', e => FFB.set('gain', +e.target.value)); on('ffbInv', 'change', e => FFB.set('invert', e.target.checked));
   on('hOn', 'change', e => Haptics.set('on', e.target.checked)); on('hFeel', 'change', e => Haptics.set('feel', e.target.checked)); on('hStr', 'input', e => Haptics.set('strength', +e.target.value));
@@ -663,7 +663,7 @@ function buildSettings() {
   on('sMini', 'change', e => { settings.minimap = e.target.checked; saveSettings(); });
   on('sVol', 'input', e => Sound.set('vol', +e.target.value));
 }
-function startWizard(idx) { if (!Input.wizardStart(+idx)) return; showPanel('wizard'); }
+function startWizard() { if (!Input.wizardStart()) { flash('Plug in the wheel and press something on it first'); return; } showPanel('wizard'); }
 
 // ---------------------------------------------------------------- boost hook
 function onBoost(lvl) { Sound.whoosh(lvl); Haptics.hit('boost'); flash(['', 'BOOST', 'SUPER BOOST', 'ULTRA BOOST'][lvl]); }
@@ -761,7 +761,7 @@ function frame(now) {
 }
 addEventListener('gamepadconnected', e => {
   const g = e.gamepad;
-  if (Input.isWheel(g) && !(Input.wheelMaps[g.id] && Input.wheelMaps[g.id].steer)) flash('Wheel found: Pause > Controls > Set up this wheel');
+  if (Input.isWheel(g) && !(Input.rig && Input.rig.steer)) flash('Wheel found: Pause > Controls > Set up wheel / pedals / e-brake');
   else flash((Input.isWheel(g) ? 'Wheel' : 'Controller') + ' connected');
 });
 Input.buildTouch(document.body);

@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22f';
+const BUILD = '2026-12-22g';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -36,6 +36,8 @@ const GEARBOXES = {
   t5: { name: 'Borg-Warner T5 (3rd-gen Camaro)', gears: [2.95, 1.94, 1.34, 1.00, 0.73], reverse: 2.76, final: 3.73 },
   t56: { name: 'Tremec T56 6-speed', gears: [2.66, 1.78, 1.30, 1.00, 0.80, 0.63], reverse: 2.90, final: 3.73 },
   drift5: { name: 'Close-ratio drift 5-speed', gears: [2.80, 2.05, 1.60, 1.30, 1.10], reverse: 3.0, final: 4.30 },
+  ac6: { name: 'Extra Steez Camaro 6-speed (AC car)', gears: [2.407, 1.872, 1.522, 1.294, 1.132, 1.00], reverse: 3.818, final: 3.80 },
+  ac5: { name: 'Extra Steez Camaro alt 5-speed (AC ratios.rto)', gears: [3.321, 2.102, 1.608, 1.200, 0.859], reverse: 3.0, final: 3.73 },
   th400: { name: 'TH400 3-speed', gears: [2.48, 1.48, 1.00], reverse: 2.08, final: 3.73 },
 };
 // [key, label, min, max, step, toDisplay, fromDisplay, unit, group, help]
@@ -76,7 +78,7 @@ const saveSetup = () => Store.set('setup', setup);
 function carParams() {
   const P = {};
   for (const t of TUNE) if (setup[t[0]] != null && t[0] !== 'powerMul') P[t[0]] = setup[t[0]];
-  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch;
+  P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch; P.thermal = setup.thermal !== false;
   P.torque = Physics.DEFAULT.torque.map(([r, t]) => [r * (setup.redline || 7300) / 7300, t * (setup.powerMul || 1)]);
   P.upRpm = (setup.redline || 7300) - 400; P.downRpm = Math.min(3400, (setup.redline || 7300) * 0.42);
   P.boost = settings.boost;
@@ -539,15 +541,37 @@ function updateHUD(dt) {
   $('ffbFill').style.left = (50 + Math.min(0, -ft) * 50) + '%'; $('ffbFill').style.width = Math.abs(ft) * 50 + '%';
   $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (settings.manual ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' : '');
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) $('flash').style.opacity = 0; }
+  updateTyreHud();
   if (settings.telemetry) {
     const W = car.W;
     const row = (lab, f) => `<tr><td>${lab}</td>${W.map(f).map(v => `<td>${v}</td>`).join('')}</tr>`;
     $('telem').style.display = 'block';
     $('telem').innerHTML = `<table><tr><td></td><td>FL</td><td>FR</td><td>RL</td><td>RR</td></tr>
       ${row('load N', w => w.Fz.toFixed(0))}${row('susp mm', w => ((w.Ls - w.L) * 1000).toFixed(0))}${row('steer °', w => (w.steer / DEG).toFixed(1))}
-      ${row('camber °', w => ((w.leanG || 0) * w.side * -1 / DEG).toFixed(1))}${row('slip m/s', w => (w.slipVel || 0).toFixed(1))}${row('grip', w => w.surf)}</table>
+      ${row('camber °', w => ((w.leanG || 0) * w.side * -1 / DEG).toFixed(1))}${row('slip m/s', w => (w.slipVel || 0).toFixed(1))}${row('tyre °C', w => (w.tS || 0).toFixed(0) + '/' + (w.tC || 0).toFixed(0))}${row('temp grip', w => ((w.tGrip || 1) * 100).toFixed(1) + '%')}${row('grip', w => w.surf)}</table>
       <div>kingpin torque ${car.steerTorque.toFixed(0)} N·m · jacking (hub drop) ${(car.jack * 1000).toFixed(1)} mm · slide ${(car.slipAngle / DEG).toFixed(0)}° · ${car.rpm.toFixed(0)} rpm</div>`;
   } else $('telem').style.display = 'none';
+}
+
+// tyre temperature widget: four little tyres, blue cold -> green working -> red overheated
+let tyreHud = null;
+function tyreColor(t) {
+  const k = t < 60 ? (t - 20) / 40 : t <= 160 ? 1 : 1 + (t - 160) / 80;   // 0 cold, 1 in window, 2 cooked
+  const c = k < 1 ? [60 + 40 * k, 140 + 80 * Math.max(0, k), 255 - 175 * Math.max(0, k)] : [80 + 175 * Math.min(1, k - 1), 220 - 160 * Math.min(1, k - 1), 80 - 40 * Math.min(1, k - 1)];
+  return `rgb(${c.map(v => Math.round(clamp(v, 0, 255))).join(',')})`;
+}
+function updateTyreHud() {
+  if (!tyreHud) {
+    tyreHud = document.createElement('div'); tyreHud.id = 'tyreHud';
+    tyreHud.style.cssText = 'position:fixed;left:14px;bottom:118px;display:grid;grid-template-columns:repeat(2,13px);gap:4px 12px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.35);pointer-events:none;z-index:5';
+    tyreHud.title = 'Tyre temps';
+    for (let i = 0; i < 4; i++) { const d = document.createElement('div'); d.style.cssText = 'width:13px;height:22px;border-radius:4px'; tyreHud.appendChild(d); }
+    if (document.body.classList.contains('touch')) { tyreHud.style.bottom = 'auto'; tyreHud.style.top = '104px'; }
+    document.body.appendChild(tyreHud);
+  }
+  const show = settings.tyreHud !== false && !panel;
+  tyreHud.style.display = show ? 'grid' : 'none';
+  if (show) car.W.forEach((w, i) => { tyreHud.children[i].style.background = tyreColor(w.tS || 25); });
 }
 
 // ---------------------------------------------------------------- menus
@@ -605,6 +629,7 @@ function buildGarage() {
     <label>Gear ratios <input data-nav id="gbRatios" type="text" value="${setup.gears.join(', ')}"></label>
     <label>Final drive <input data-nav id="gbFinal" type="number" step="0.01" value="${setup.final}"></label>
     <label class="chk"><input data-nav type="checkbox" id="hbClutch" ${setup.hbClutch ? 'checked' : ''}> Clutch in with the e-brake</label>
+    <label class="chk"><input data-nav type="checkbox" id="thermal" ${setup.thermal !== false ? 'checked' : ''}> Tyre temperatures (grip curve from the AC Camaro's semi-slicks: a little down cold, flat 60–160 °C, fades when cooked)</label>
     <div class="help" id="gbInfo"></div>`;
   for (const t of TUNE) {
     if (t[6] !== grp) { grp = t[6]; html += `<h3>${grp}</h3>`; }
@@ -618,6 +643,7 @@ function buildGarage() {
   $('gbRatios').addEventListener('change', e => { const g = e.target.value.split(/[ ,]+/).map(Number).filter(x => x > 0.2 && x < 8); if (g.length) { setup.gears = g; setup.gearbox = 'custom'; $('gbSel').value = 'custom'; } info(); });
   $('gbFinal').addEventListener('change', e => { const f = +e.target.value; if (f > 1 && f < 8) setup.final = f; info(); });
   $('hbClutch').addEventListener('change', e => setup.hbClutch = e.target.checked);
+  $('thermal').addEventListener('change', e => setup.thermal = e.target.checked);
   info();
 }
 function buildControls() {
@@ -681,6 +707,7 @@ function buildSettings() {
     <label>Speed units ${opt('sUnits', settings.units, [['mph', 'mph'], ['kmh', 'km/h']])}</label>
     <label>Graphics ${opt('sQual', settings.quality, [['low', 'Low (phones)'], ['high', 'High']])}</label><div class="help">Graphics changes apply after a reload.</div>
     <label class="chk"><input data-nav type="checkbox" id="sTel" ${settings.telemetry ? 'checked' : ''}> Telemetry (wheel loads, camber, jacking...)</label>
+    <label class="chk"><input data-nav type="checkbox" id="sTyre" ${settings.tyreHud !== false ? 'checked' : ''}> Tyre temperature lights</label>
     <label class="chk"><input data-nav type="checkbox" id="sMini" ${settings.minimap ? 'checked' : ''}> Minimap</label>
     <label>Engine sound ${opt('sEng', Sound.cfg.engine, [['vtwin', 'V-twin (lumpy, throaty)'], ['v8', 'V8']])}</label>
     <label>Volume <input data-nav type="range" id="sVol" min="0" max="1" step="0.05" value="${Sound.cfg.vol}"></label>
@@ -692,6 +719,7 @@ function buildSettings() {
   on('sUnits', 'change', e => { settings.units = e.target.value; saveSettings(); });
   on('sQual', 'change', e => { settings.quality = e.target.value; saveSettings(); });
   on('sTel', 'change', e => { settings.telemetry = e.target.checked; saveSettings(); });
+  on('sTyre', 'change', e => { settings.tyreHud = e.target.checked; saveSettings(); });
   on('sMini', 'change', e => { settings.minimap = e.target.checked; saveSettings(); });
   on('sVol', 'input', e => Sound.set('vol', +e.target.value));
   on('sEng', 'change', e => Sound.set('engine', e.target.value));

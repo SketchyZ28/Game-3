@@ -56,6 +56,7 @@
   }
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
   const G = 9.81;
+  function lut(t, x) { if (x <= t[0][0]) return t[0][1]; for (let i = 1; i < t.length; i++) if (x <= t[i][0]) { const a = t[i - 1], b = t[i]; return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]); } return t[t.length - 1][1]; }
 
   // ---------- default car: SteezKart ----------
   const DEFAULT = {
@@ -98,6 +99,12 @@
     pneuTrail: 0.035,                          // pneumatic trail at small slip, m
     rollRes: 0.012,
     wheelI: [1.1, 1.1, 1.4, 1.4],
+    // tyre temperatures (two nodes per tyre: surface + core). Grip vs surface temp from the Extra Steez Camaro's
+    // VDC semi-slick curve in Assetto Corsa: a bit down cold, flat 60-160 C, falling off when overheated.
+    thermal: true, ambient: 24,
+    tempCurve: [[0, 0.96], [20, 0.98], [40, 0.99], [60, 1.0], [160, 1.0], [180, 0.99], [200, 0.98], [220, 0.96], [250, 0.93], [300, 0.86]],
+    heatFriction: 0.045,                       // share of sliding power that heats the tread (AC FRICTION_K ~0.03-0.04)
+    heatRolling: 0.004, surfCap: 170, coreCap: 2200, surfToCore: 9, coolAir: 11, coreCool: 2.5,
     // drivetrain (rear-wheel drive, welded diff)
     torque: [[800, 230], [1500, 300], [2500, 370], [3500, 410], [4500, 430], [5500, 420], [6500, 390], [7300, 340], [7600, 0]],
     idle: 900, redline: 7300, launchRpm: 3200,
@@ -166,7 +173,7 @@
     this.boostCharge = 0; this.boostLevel = 0; this.boostT = 0; this.boostPower = 0; this.driftT = 0; this.offDriftT = 0;
     this.drift = 0; this.slipAngle = 0; this.steerTorque = 0; this.jack = 0;
     this.wallHit = 0; this.bumpHit = 0; this.airT = 0;
-    for (const w of this.W) { w.L = w.Lprev = w.Ls; w.omega = 0; w.kappa = 0; w.tanA = 0; w.steer = 0; w.Fz = w.staticLoad; }
+    for (const w of this.W) { w.tS = w.tC = P.ambient + 6; w.L = w.Lprev = w.Ls; w.omega = 0; w.kappa = 0; w.tanA = 0; w.steer = 0; w.Fz = w.staticLoad; }
   };
 
   // model point -> world
@@ -244,6 +251,7 @@
       if (Lc >= w.Lmax) {                                          // wheel hanging: no contact
         w.contact = false; w.L = w.Lmax; w.Fz = 0; airborne++;
         w.kappa *= 0.9; w.tanA *= 0.9;
+        if (P.thermal) { w.tS += dt * (-(w.tS - P.ambient) * P.coolAir * 1.5 - (w.tS - w.tC) * P.surfToCore) / P.surfCap; }
         w.hubW = V.add(V.madd(mountW, dW, w.L), offW);
         w.cpW = V.madd(w.hubW, n, -w.r);
         w.Lprev = w.L; comps.push(w.Ls - w.L); continue;
@@ -297,7 +305,8 @@
       w.tanA += dt * ((vy - ax * w.tanA) / P.relaxY);
       w.tanA = clamp(w.tanA, -6, 6);
       // combined slip
-      const mu0 = (w.front ? P.muF : P.muR) * w.mu * (1 - P.loadSens * (Fz / P.fz0 - 1));
+      w.tGrip = P.thermal ? lut(P.tempCurve, w.tS) : 1;
+      const mu0 = (w.front ? P.muF : P.muR) * w.mu * w.tGrip * (1 - P.loadSens * (Fz / P.fz0 - 1));
       const sx = w.kappa / P.slipPeak, sy = (w.tanA + 0.015 * vy) / P.alphaPeak;
       const rho = Math.hypot(sx, sy);
       const C = P.shapeC, B = Math.tan(Math.PI / (2 * C));
@@ -313,6 +322,13 @@
       fx -= P.rollRes * Fz * Math.tanh(vx * 2);
       w.fx = fx; w.fy = fy;
       w.slipVel = Math.hypot(sv, vy);
+      if (P.thermal) {
+        const qF = P.heatFriction * Math.hypot(fx, fy) * w.slipVel, qR = P.heatRolling * Fz * Math.abs(vx);
+        const toCore = (w.tS - w.tC) * P.surfToCore, cool = (w.tS - P.ambient) * P.coolAir * (1 + 0.06 * Math.abs(vx));
+        w.tS += dt * (qF + qR - toCore - cool) / P.surfCap;
+        w.tC += dt * (toCore - (w.tC - P.ambient) * P.coreCool) / P.coreCap;
+        w.tS = Math.min(w.tS, 320);
+      }
       const Ft = V.add(V.mul(fg, fx), V.mul(sg, fy));
       addForce(Ft, w.cpW);
       // aligning moment (pneumatic trail shrinks as the tyre slides)

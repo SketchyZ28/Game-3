@@ -514,11 +514,19 @@
     const sLim = inp.steerMode === 'wheel' ? 0 : (inp.slipLimit != null ? inp.slipLimit : P.slipLimit);
     // traction control (pad/phone): wheelspin allowed grows with speed and with the slide angle, so a drift
     // keeps enough spin to point the rear tyres' force forward and still gain speed. Smoothed so it can't chatter.
+    this.hbAgo = hb > 0.3 ? 0 : (this.hbAgo == null ? 9 : this.hbAgo + dt);
     let tcWant = 1;
     if (sLim > 0 && drive * Math.sign(ratio) > 0) {
       // straight: hold near the peak slip ratio (best drive AND side grip). Past ~7 deg of slide, allow drift spin.
       const slideS = clamp(Math.abs(Math.sin(this.slipAngle || 0)) - 0.12, 0, 0.65);
-      const allowed = 0.3 + (0.10 + 0.012 * sLim) * Math.abs(vFwd) + 2.2 * spd * slideS * clamp((spd - 5) / 8, 0, 1);   // no drift spin at a crawl
+      // drift spin only when you ASK for a drift: counter-steering against the rotation, or a recent e-brake pull.
+      // Otherwise a rear that steps out gets caught (grip-level spin) instead of fed into a spin.
+      const yr0 = V.dot(this.w, up), stick = clamp(inp.steer || 0, -1, 1);
+      const intent = Math.max((stick * yr0 < 0 && Math.abs(stick) > 0.12) ? 1 : 0, clamp(1 - (this.hbAgo ?? 9) / 1.5, 0, 1));
+      // friction circle: the more the rear tyres are cornering, the less wheelspin they can take and still hold the road
+      const latUse = clamp(Math.max(Math.abs(RL.tanA), Math.abs(RR.tanA)) / P.alphaPeakR, 0, 1) * (1 - intent);
+      const kAllow = P.slipPeak * (0.6 + 0.04 * sLim) * Math.sqrt(Math.max(0.08, 1 - latUse * latUse));
+      const allowed = 0.3 + kAllow * Math.abs(vFwd) + 2.2 * spd * slideS * clamp((spd - 5) / 8, 0, 1) * intent;
       const over = Math.abs(axleOmega) * RL.r - Math.abs(vFwd) - allowed;
       if (over > 0) tcWant = Math.max(0.2 * clamp(spd / 10, 0.25, 1), 1 - over / (0.6 * allowed + 1.5));
     }
@@ -532,7 +540,7 @@
       if (inp.manual) { if (ms > 0 && this.gear < P.gears.length) { this.gear++; this.shiftT = P.shiftTime; } if (ms < 0 && this.gear > 1) { this.gear--; this.shiftT = P.shiftTime * 0.6; } }
       else {
         const wheelSlip = Math.abs(axleOmega * RL.r - vFwd);
-        this.limT = this.rpm > P.redline - 80 ? (this.limT || 0) + dt : 0;
+        this.limT = (this.limiter || this.rpm > P.redline - 260) ? (this.limT || 0) + dt : 0;   // on (or bouncing) the limiter
         const drifting = Math.abs(this.slipAngle || 0) > 0.26 && spd > 6;   // hold the gear mid-drift (keeps the torque), unless bouncing the limiter
         if (rpmW > P.upRpm && this.gear < P.gears.length && ((wheelSlip < 6 && !drifting) || this.limT > 0.2)) { this.gear++; this.shiftT = P.shiftTime; this.limT = 0; }
         else if (rpmW < P.downRpm && this.gear > 1) { const dnRpm = rpmW * P.gears[this.gear - 2] / P.gears[this.gear - 1]; if (dnRpm < P.upRpm - 600) { this.gear--; this.shiftT = P.shiftTime * 0.6; } }

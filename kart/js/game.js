@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-23g';
+const BUILD = '2026-12-23h';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 

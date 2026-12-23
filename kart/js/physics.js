@@ -65,7 +65,7 @@
     yawInertia: 1900,                          // kg m^2: more = calmer at speed but slower to rotate (overrides inertia[1])
     com: [0, 0.47, 0.06],                       // centre of mass in model coordinates (model origin on the ground)
     wheelbase: 2.25,                           // axle to axle, m (grows equally front and rear about the middle)
-    trackWF: 1.60, trackWR: 1.66,              // track width front / rear, tyre centre to tyre centre, m (sets the hubs' side positions)
+    trackWF: 1.70, trackWR: 1.62,              // track width front / rear (front wider, like the Camaro; matches the v18 body), tyre centre to tyre centre, m (sets the hubs' side positions)
     tyreDF: 0.68, tyreDR: 0.74,                // tyre diameter front / rear, m (hub height = half of it)
     tyreWF: 0.308, tyreWR: 0.368,              // tyre width, m (looks only; grip is muF / muR)
     wheels: [                                  // hub positions in the model at static ride height

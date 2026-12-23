@@ -324,8 +324,8 @@ function applyPose(pose) {
     const W = car.W[i], s = pose.wheels[i], wn = wheelNodes[i], cn = caliperNodes[i]; if (!wn) continue;
     const hub = [W.mount[0] + s.off[0], W.mount[1] - s.L + s.off[1], W.mount[2] + s.off[2]];
     wn.position.set(hub[0], hub[1], hub[2]); if (cn) cn.position.copy(wn.position);
-    // the model's tyres are 680 x 308 mm front, 740 x 368 mm rear: scale to the real size
-    { const P = car.P, d = W.front ? P.tyreDF / 0.6532 : P.tyreDR / 0.6612, wd = W.front ? P.tyreWF / 0.245 : P.tyreWR / 0.255;   // model's own tyres: 245/40R18, 255/40R18 wn.scale.set(wd, d, d); if (cn) cn.scale.set(wd, d, d); }
+    // the model's tyres are 245/40R18 front (653 x 245 mm), 255/40R18 rear (661 x 255 mm): scale to the set size
+    { const P = car.P, d = W.front ? P.tyreDF / 0.6532 : P.tyreDR / 0.6612, wd = W.front ? P.tyreWF / 0.245 : P.tyreWR / 0.255; wn.scale.set(wd, d, d); if (cn) cn.scale.set(wd, d, d); }
     // steer about the kingpin (front) / toe (rear), then camber about the wheel's heading, spin about the axle
     const ax = W.front ? W.kAxis : [0, 1, 0];
     _q2.setFromAxisAngle(_v.set(ax[0], ax[1], ax[2]), s.steer + s.toe);

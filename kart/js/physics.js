@@ -64,6 +64,8 @@
     inertia: [1450, 1550, 470],                 // about body x (pitch), y (yaw), z (roll), kg m^2
     yawInertia: 1900,                          // kg m^2: more = calmer at speed but slower to rotate (overrides inertia[1])
     com: [0, 0.47, 0.06],                       // centre of mass in model coordinates (model origin on the ground)
+    wheelbase: 2.25,                           // axle to axle, m (grows equally front and rear about the middle)
+    trackWF: 1.60, trackWR: 1.66,              // track width front / rear, tyre centre to tyre centre, m (sets the hubs' side positions)
     wheels: [                                  // hub positions in the model at static ride height
       { pos: [0.80, 0.34, 1.13], r: 0.34, front: true, side: 1 },
       { pos: [-0.80, 0.34, 1.13], r: 0.34, front: true, side: -1 },
@@ -203,6 +205,7 @@
   function Car(opts) {
     const P = Object.assign({}, DEFAULT, opts || {});
     this.P = P;
+    P.wheels = P.wheels.map(w => Object.assign({}, w, { pos: [w.side * (w.front ? P.trackWF : P.trackWR) / 2, w.pos[1], 0.005 + (w.front ? 1 : -1) * P.wheelbase / 2] }));
     const m = P.mass, totalW = m * G;
     // static load share from the wheel positions and the CoM
     const zF = P.wheels[0].pos[2], zR = P.wheels[2].pos[2], wb = zF - zR;
@@ -261,7 +264,8 @@
 
   // ------------------------------------------------------------------
   // one physics substep.  inp: { steer -1..1 (left +), throttle 0..1, brake 0..1,
-  //   handbrake 0..1, steerMode: 'pad' | 'wheel', reverse: bool, manualShift: -1|0|1 }
+  //   handbrake 0..1, steerMode: 'pad' | 'wheel', reverse: bool, manualShift: -1|0|1,
+  //   gearSel: null | -1 (R) | 0 (neutral) | 1..6 = an H-pattern shifter's position }
   // ground(x, z) -> { h, n:[x,y,z], mu, type }   wall(x, z) -> { d, gx, gz } (d > 0 = inside the wall)
   // ------------------------------------------------------------------
   Car.prototype.step = function (dt, inp, ground, wall) {
@@ -473,13 +477,16 @@
     const thr = clamp(inp.throttle || 0, 0, 1), brk = clamp(inp.brake || 0, 0, 1), hb = (P.tricks && airborne === 4) ? 0 : clamp(inp.handbrake || 0, 0, 1);
     const RL = this.W[2], RR = this.W[3];
     // reverse: hold brake when (almost) stopped -> reverse gear, throttle pulls you back out
-    if (inp.reverse != null) this.wantRev = inp.reverse;
+    const hSel = inp.gearSel;                                     // H-pattern: the stick is the gear, no hold-brake-to-reverse
+    if (hSel != null) this.wantRev = false;
+    else if (inp.reverse != null) this.wantRev = inp.reverse;
     else { if (brk > 0.5 && thr < 0.05 && Math.abs(vFwd) < 0.6) this.revT = (this.revT || 0) + dt; else this.revT = 0;
       if (this.revT > 0.35) this.wantRev = true; if (thr > 0.1 && this.wantRev && vFwd > -0.5 && brk < 0.1) this.wantRev = false; }
     let throttle = thr, brake = brk;
-    if (this.wantRev) { if (this.gear !== -1) this.gear = -1; throttle = brk; brake = thr; }
-    else if (this.gear === -1) this.gear = 1;
-    const ratio = (this.gear === -1 ? -P.reverse : P.gears[this.gear - 1]) * P.final;
+    if (hSel != null) this.gear = hSel < 0 ? (vFwd > 3 ? 0 : -1) : Math.min(hSel, P.gears.length);   // R only below ~7 mph; no 6th in the box = top gear
+    else if (this.wantRev) { if (this.gear !== -1) this.gear = -1; throttle = brk; brake = thr; }
+    else if (this.gear < 1) this.gear = 1;
+    const ratio = (this.gear === 0 ? 0 : this.gear === -1 ? -P.reverse : P.gears[this.gear - 1]) * P.final;
     const axleOmega = (RL.omega + RR.omega) / 2;
     let rpmW = Math.abs(axleOmega * ratio) * 60 / (2 * Math.PI);
     // clutch: slips at launch so the engine can rev
@@ -501,7 +508,7 @@
     // so the car rolls free (backies). Letting it out at high revs = a clutch kick until the revs match.
     const clutchPedal = clamp(inp.clutch || 0, 0, 1);
     const wasIn = this.clutchIn;
-    this.clutchIn = (P.hbClutch && hb > 0.3) || clutchPedal > 0.5;
+    this.clutchIn = (P.hbClutch && hb > 0.3) || clutchPedal > 0.5 || this.gear === 0;
     if (this.clutchIn) { drive = 0; this.rpm += ((P.idle + (P.redline - 150 - P.idle) * thr) - this.rpm) * Math.min(1, dt * 5); }
     else {
       if (wasIn && this.rpm > rpmW + 600 && this.gear > 0) this.kick = Math.min(1, (this.rpm - rpmW) / P.redline);
@@ -536,7 +543,7 @@
     if (this.boostT > 0) { this.boostT -= dt; addForce(V.mul(fwd, this.boostPower), this.x); }
     // automatic gearbox
     const ms = inp.manualShift || 0;
-    if (this.gear > 0 && this.shiftT <= 0) {
+    if (hSel == null && this.gear > 0 && this.shiftT <= 0) {
       if (inp.manual) { if (ms > 0 && this.gear < P.gears.length) { this.gear++; this.shiftT = P.shiftTime; } if (ms < 0 && this.gear > 1) { this.gear--; this.shiftT = P.shiftTime * 0.6; } }
       else {
         const wheelSlip = Math.abs(axleOmega * RL.r - vFwd);

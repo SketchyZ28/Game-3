@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22l';
+const BUILD = '2026-12-22q';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -42,11 +42,11 @@ const GEARBOXES = {
   th400: { name: 'TH400 3-speed', gears: [2.48, 1.48, 1.00], reverse: 2.08, final: 3.73 },
 };
 // [key, label, min, max, step, toDisplay, fromDisplay, unit, group, help]
-const D = { deg: [v => v / DEG, v => v * DEG, '°'], mm: [v => v * 1000, v => v / 1000, ' mm'], pct: [v => v * 100, v => v / 100, '%'], raw: [v => v, v => v, ''] };
+const D = { deg: [v => v / DEG, v => v * DEG, '°'], mm: [v => v * 1000, v => v / 1000, ' mm'], pct: [v => v * 100, v => v / 100, '%'], in: [v => v / 0.0254, v => v * 0.0254, '"'], raw: [v => v, v => v, ''] };
 const TUNE = [
   ['maxSteer', 'Steering lock', 30, 70, 1, 'deg', 'Steering', 'Most road-wheel angle at full lock. Drift cars run 50-65°.'],
   ['ackermann', 'Ackermann', 0, 100, 5, 'pct', 'Steering', '0% = both fronts turn the same (parallel). Less is better with big lock.'],
-  ['kpi', 'Kingpin inclination (KPI)', 4, 20, 0.5, 'deg', 'Steering', 'Steering axis leaning in at the top. Lifts the car as you steer (jacking) and pulls it back to centre.'],
+  ['kpi', 'Kingpin inclination (KPI)', 4, 28, 0.5, 'deg', 'Steering', 'Steering axis leaning in at the top. Lifts the car as you steer (jacking) and pulls it back to centre.'],
   ['caster', 'Caster', 0, 14, 0.5, 'deg', 'Steering', 'Steering axis leaning back. Self-centring, weight and a diagonal weight shift as you steer.'],
   ['scrub', 'Scrub radius', -20, 80, 1, 'mm', 'Steering', 'How far the contact patch sits outside where the steering axis meets the ground. Big = braking and bumps tug the wheel.'],
   ['trail', 'Mechanical trail', 0, 80, 1, 'mm', 'Steering', 'How far ahead of the contact patch the steering axis meets the ground. More = stronger self-steer.'],
@@ -55,6 +55,9 @@ const TUNE = [
   ['camberR', 'Rear camber', -5, 2, 0.1, 'deg', 'Alignment', ''],
   ['toeF', 'Front toe (per wheel)', -1, 1, 0.05, 'deg', 'Alignment', '+ = toe-in (stable), - = toe-out (sharper turn-in).'],
   ['toeR', 'Rear toe (per wheel)', -1, 1, 0.05, 'deg', 'Alignment', 'Rear toe-in calms the back end.'],
+  ['wheelbase', 'Wheelbase', 80, 115, 0.5, 'in', 'Suspension', 'Axle to axle. Longer = calmer and slower to rotate, less pitch and squat. The body stretches to keep the wheels in the arches.'],
+  ['trackWF', 'Front track width', 55, 80, 0.5, 'in', 'Suspension', 'Tyre centre to tyre centre. Measured to the outside edges? Subtract one tyre width. Wider = less weight transfer at this end.'],
+  ['trackWR', 'Rear track width', 55, 80, 0.5, 'in', 'Suspension', 'Tyre centre to tyre centre. Wider = less weight transfer at this end.'],
   ['freqF', 'Front spring (ride frequency)', 1.0, 3.5, 0.05, 'raw', 'Suspension', 'Hz. Higher = stiffer.'],
   ['freqR', 'Rear spring (ride frequency)', 1.0, 3.5, 0.05, 'raw', 'Suspension', 'Hz.'],
   ['zetaBump', 'Bump damping', 0.1, 1.0, 0.02, 'raw', 'Suspension', 'Damping ratio when the spring compresses.'],
@@ -260,7 +263,12 @@ let car = new Physics.Car(carParams());
 function placeAtStart() { const i = track.startIndex, p = track.S[(i - 6 + track.S.length) % track.S.length]; car.reset([p.x, track._h(p.x, p.z) + 0.05, p.z], track.heading(i)); }
 placeAtStart();
 const carRoot = new THREE.Group(); scene.add(carRoot);
-const wheelNodes = [], caliperNodes = [];
+const wheelNodes = [], caliperNodes = [], bodyG = new THREE.Group();
+function stretchBody() {
+  const k = car.wb / 2.25; if (bodyG.scale.z === k) return;
+  bodyG.scale.z = k; bodyG.position.z = 0.005 * (1 - k);
+  flames.forEach(f => { f.position.z = 0.005 + (-2.12 - 0.005) * k; });
+}
 // headlights (on in the night worlds) + a soft red glow behind
 {
   const hl = new THREE.SpotLight(0xfff0d0, 0, 120, 0.42, 0.55, 1.6);
@@ -278,6 +286,8 @@ new GLTFLoader().load('assets/steezkart.glb', gltf => {
     for (const mt of mats) { if (mt.name === 'Paint') { mt.metalness = 0.15; mt.roughness = 0.28; mt.envMapIntensity = 1.1; } if (mt.name === 'Glass') { mt.metalness = 0.2; mt.roughness = 0.05; } } } });
   carRoot.add(m); applyEnv();
   CORNERS.forEach((c, i) => { wheelNodes[i] = m.getObjectByName('Wheel_' + c); caliperNodes[i] = m.getObjectByName('BrakeCaliper_' + c); });
+  // the body stretches with the wheelbase (wheels don't), about the middle of the car
+  const bodyNode = m.getObjectByName('Body'); bodyNode.parent.add(bodyG); bodyG.add(bodyNode);
   modelReady = true;
   $('loading').style.display = 'none';
 }, undefined, e => { $('loading').textContent = 'Could not load the car model: ' + e.message; });
@@ -292,6 +302,7 @@ function applyPose(pose) {
   carRoot.position.set(pose.x[0] + _v.x, pose.x[1] + _v.y, pose.x[2] + _v.z);
   carRoot.quaternion.copy(_q);
   if (!modelReady) return;
+  stretchBody();
   for (let i = 0; i < 4; i++) {
     const W = car.W[i], s = pose.wheels[i], wn = wheelNodes[i], cn = caliperNodes[i]; if (!wn) continue;
     const hub = [W.mount[0] + s.off[0], W.mount[1] - s.L + s.off[1], W.mount[2] + s.off[2]];
@@ -552,7 +563,8 @@ let lastInp = { throttle: 0 };
 function updateHUD(dt) {
   const [sp, u] = speedText(car.speed());
   $('spd').textContent = sp; $('spdU').textContent = u;
-  $('gear').textContent = car.gear === -1 ? 'R' : car.clutchIn ? 'N' : car.gear;
+  $('gear').textContent = car.gear === -1 ? 'R' : car.gear === 0 ? 'N' : car.gear;
+  $('gear').style.opacity = car.clutchIn ? 0.4 : 1;      // dimmed = clutch in (pedal or e-brake)
   $('rpmBar').style.width = clamp(car.rpm / car.P.redline, 0, 1) * 100 + '%';
   $('rpmBar').style.background = car.rpm > car.P.redline - 400 ? '#ff5252' : '#4fc3c7';
   $('lapCur').textContent = lap.started ? fmtTime(lap.cur) : 'cross the line';
@@ -566,7 +578,7 @@ function updateHUD(dt) {
   // steering feel meter: real kingpin torque
   const ft = clamp(car.steerTorque / 450, -1, 1);
   $('ffbFill').style.left = (50 + Math.min(0, -ft) * 50) + '%'; $('ffbFill').style.width = Math.abs(ft) * 50 + '%';
-  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (settings.manual ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' : '');
+  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (lastInp.gearSel != null ? ' · H-pattern' : (lastInp.manual != null ? lastInp.manual : settings.manual) ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' : '');
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) $('flash').style.opacity = 0; }
   updateTyreHud(); updateGeoView();
   if (settings.telemetry) {
@@ -632,7 +644,8 @@ function updateGeoView() {
       L(S, B, GC.king); L(A, B, GC.arm); L(B, h, GC.arm); Pt(S, GC.king); Pt(B, GC.arm); Pt(A, GC.body);
       // kingpin line down to the road, instant centre, roll-centre line
       const e = [S[0] - B[0], S[1] - B[1]], t = (B[1] - cp[1]) / (e[1] || 1e-6); L(B, [B[0] - e[0] * t, cp[1], B[2]], GC.king);
-      const ic = fv(w, g.ic[0], g.ic[1]); if (Math.abs(g.ic[0]) < 6 && Math.abs(g.ic[1]) < 4) { Pt(ic, GC.ic); L(cp, ic, GC.ic); }
+      const ic = fv(w, g.ic[0], g.ic[1]); if (Math.abs(g.ic[0]) < 6 && Math.abs(g.ic[1]) < 4) { const k = cp[0] / ((cp[0] - ic[0]) || 1e-6);    // guide line from the tyre toward the instant centre, drawn only to the car's centreline (= the roll centre)
+        L(cp, k > 0 && k < 1 ? [0, cp[1] + (ic[1] - cp[1]) * k, cp[2]] : ic, GC.ic); }
     } else if (w.front) {
       const k = w.kAxis, gp = [w.hub0[0] + w.gPt[0], w.hub0[1] + w.gPt[1] + comp, w.hub0[2] + w.gPt[2]];
       L(gp, [gp[0] + k[0] * 0.75, gp[1] + k[1] * 0.75, gp[2] + k[2] * 0.75], GC.king);
@@ -731,9 +744,10 @@ document.addEventListener('click', e => {
   if (a === 'replay') startReplay();
   if (a === 'garageApply') { saveSetup(); rebuildCar(true); showPanel(car.started ? 'pause' : 'title'); }
   if (a === 'garageReset') { setup = setupDefaults(); buildGarage(); }
-  if (a === 'wizard') startWizard(b.dataset.pad);
+  if (a === 'wizard') startWizard(b.dataset.kind);
   if (a === 'wizCancel') { Input.wizardCancel(); buildControls(); showPanel('controls'); }
-  if (a === 'wizSkip') Input.wizardSkip();
+  if (a === 'wizSkip') { const w = Input.wizardSkip(); if (w && w.done) { buildControls(); showPanel('controls'); } }
+  if (a === 'wheelInfo') FFB.saveInfo().then(m => flash(m));
   if (a === 'ffb') FFB.connect().then(() => buildControls());
   if (a === 'tilt') { (Input.tilt.on ? (Input.tiltOff(), Promise.resolve()) : Input.tiltEnable()).then(() => buildControls()); }
   if (a === 'rpPlay') replay.paused = !replay.paused;
@@ -872,9 +886,14 @@ function buildGarage() {
   $('suspF').addEventListener('change', e => setup.suspF = e.target.value);
   $('suspR').addEventListener('change', e => setup.suspR = e.target.value);
   $('linkForces').addEventListener('change', e => setup.linkForces = e.target.checked);
-  $('presetCamaro').addEventListener('click', () => { Object.assign(setup, { suspF: 'strut', suspR: 'solid', linkForces: true, camberR: 0 }); buildGarage(); });
+  $('presetCamaro').addEventListener('click', () => { Object.assign(setup, { suspF: 'strut', suspR: 'solid', linkForces: true, camberR: 0, ...CAMARO }); buildGarage(); });
   info();
 }
+// tape-measured on the real car, inches -> m
+const CAMARO = (I => ({ wheelbase: 100 * I, trackWF: 70 * I, trackWR: 66 * I,           // tyre centres (80" and 75-77" outside, 10" tyres)
+  strutTopV: 16 * I, bjV: -6 * I, lcaU: -25 * I,                                        // from hub centre; arm pivots 20" apart
+  kpi: Math.atan(9.5 / 22), scrub: 0.0206,                                                // from 43" strut tops and 62" lower heims
+  panhardH: 10.125 * I, panhardLen: 42.75 * I, taLen: 59 * I, springTrackR: 39.5 / 66 }))(0.0254);
 function buildControls() {
   const pads = Input.pads();
   let html = `<p>Driving with: <b>${lastInp.device}</b>. Whatever you touch last takes over.</p>
@@ -888,7 +907,14 @@ function buildControls() {
   const rg = Input.rig;
   html += `<div class="help">Wheel rig: ${rg && rg.steer ? 'set up ✓ (steering ' + (rg.steer.dev || '').slice(0, 24) + (rg.gas ? ', gas ' + rg.gas.dev.slice(0, 18) : '') + (rg.hb ? ', e-brake ' + rg.hb.dev.slice(0, 18) : '') + ')' : 'not set up yet'}.
     The wheel, pedals and e-brake can each be a different USB device; setup finds them as you move them.</div>
-    <button data-nav data-act="wizard">Set up wheel / pedals / e-brake</button>`;
+    <button data-nav data-act="wizard" data-kind="rig">Set up wheel / pedals / e-brake</button>
+    <div class="help" id="rigLive"></div>
+    ${rg && rg.healed ? '<div class="help"><b>Your saved setup had one pedal recorded as two controls, so the extra was removed. Run the wheel setup again.</b></div>' : ''}
+    <h3>Shifter</h3>
+    <label>Gears <select data-nav id="shSel">${[['', 'Use the Manual gears setting'], ['auto', 'Automatic'], ['seq', 'Sequential stick / paddles'], ['h', 'H-pattern']].map(([v, l]) => `<option value="${v}" ${((rg && rg.shift) || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <button data-nav data-act="wizard" data-kind="seq">Set up sequential / paddles${Input.hasSeq() ? ' ✓' : ''}</button>
+    <button data-nav data-act="wizard" data-kind="h">Set up H-pattern${Input.hasGears() ? ' ✓' : ''}</button>
+    <div class="help">Both setups are remembered, so if your shifter does both (like a G25) just switch the list above when you flip it over. H-pattern: between gears is neutral, reverse is its own gate, and the clutch is optional. Sequential: hold the brake at a stop for reverse.</div>`;
   html += `<h3>Wheel options</h3>
     <label>Wheel rotation (degrees lock to lock, match your wheel's software) <input data-nav type="number" id="wDeg" step="10" min="180" max="2520" value="${Input.rigSetting('degrees') || 900}"></label>
     <label>Steering ratio (0 = full lock at full wheel turn) <input data-nav type="number" id="wRatio" step="0.5" min="0" max="30" value="${settings.wheelRatio}"></label>
@@ -896,6 +922,8 @@ function buildControls() {
     <div class="help">Browsers can't drive wheel motors normally. On Chrome or Edge on a computer this can talk straight to Logitech G25 / G27 / G29 / Driving Force GT wheels (Moza support is next). It sends the real steering torque from the kingpins: self-centring, jacking load, the tug when the fronts slide.
     Other wheels still drive fine, just without force. Status: ${FFB.status}</div>
     <button data-nav data-act="ffb">${FFB.on ? 'Wheel FFB connected' : 'Connect wheel FFB'}</button>
+    <button data-nav data-act="wheelInfo">Save wheel info (Moza)</button>
+    <div class="help">Saves a small file listing what your Moza base can do, so support can be added. It only reads: the wheel won't move.</div>
     <label>FFB strength <input data-nav type="range" id="ffbGain" min="0" max="1.5" step="0.05" value="${FFB.cfg.gain}"></label>
     <label class="chk"><input data-nav type="checkbox" id="ffbInv" ${FFB.cfg.invert ? 'checked' : ''}> Flip FFB direction</label>
     <h3>Rumble</h3>
@@ -904,6 +932,7 @@ function buildControls() {
     <label>Strength <input data-nav type="range" id="hStr" min="1" max="3" step="1" value="${Haptics.cfg.strength}"></label>`;
   $('controlsBody').innerHTML = html;
   const on = (id, ev, f) => { const e = $(id); if (e) e.addEventListener(ev, f); };
+  on('shSel', 'change', e => { const v = e.target.value; if ((v === 'seq' && !Input.hasSeq()) || (v === 'h' && !Input.hasGears())) { buildControls(); startWizard(v); } else Input.rigSetting('shift', v); });
   on('wDeg', 'change', e => Input.rigSetting('degrees', +e.target.value));
   on('wRatio', 'change', e => { settings.wheelRatio = +e.target.value; saveSettings(); });
   on('ffbGain', 'input', e => FFB.set('gain', +e.target.value)); on('ffbInv', 'change', e => FFB.set('invert', e.target.checked));
@@ -963,14 +992,14 @@ function buildSettings() {
   on('sVol', 'input', e => Sound.set('vol', +e.target.value));
   on('sEng', 'change', e => Sound.set('engine', e.target.value));
 }
-function startWizard() { if (!Input.wizardStart()) { flash('Plug in the wheel and press something on it first'); return; } showPanel('wizard'); }
+function startWizard(kind) { if (!Input.wizardStart(kind)) { flash('Plug in the wheel and press something on it first'); return; } showPanel('wizard'); }
 
 // ---------------------------------------------------------------- boost hook
 function onBoost(lvl) { Sound.whoosh(lvl); Haptics.hit('boost'); flash(['', 'BOOST', 'SUPER BOOST', 'ULTRA BOOST'][lvl]); }
 car.onBoost = onBoost;
 
 // ---------------------------------------------------------------- main loop
-let lastThr = 0, wasOnPad = false, crackleT = 0, popT = 0;
+let lastGear = 1, lastThr = 0, wasOnPad = false, crackleT = 0, popT = 0;
 function firePop(p) { Sound.pop(p); popT = 0.07 + 0.05 * p; }
 let lastT = performance.now(), flipT = 0, prevWall = 0, idxNow = track.startIndex, elapsed = 0;
 function frame(now) {
@@ -983,10 +1012,14 @@ function frame(now) {
     if (tp.uiUp) navMove(-1); if (tp.uiDown) navMove(1); if (tp.uiLeft) navAdjust(-1); if (tp.uiRight) navAdjust(1);
     if (tp.ok && document.activeElement && document.activeElement.click) document.activeElement.click();
     if ((tp.back || tp.pause) && panel !== 'title') { if (panel === 'pause') showPanel(null); else showPanel(car.started ? 'pause' : 'title'); }
+    if (panel === 'controls' && $('rigLive')) {
+      const r = Input.readRig(), pc = v => Math.round(v * 100) + '%';
+      $('rigLive').textContent = r ? `Live: gas ${pc(r.throttle)} · brake ${pc(r.brake)} · e-brake ${pc(r.handbrake)} · clutch ${pc(r.clutch)}` + (r.gearSel != null ? ` · shifter ${r.gearSel === -1 ? 'R' : r.gearSel || 'N'}` : tp.up ? ' · shift UP' : tp.down ? ' · shift DOWN' : '') : '';
+    }
     if (panel === 'wizard') {
       const w = Input.wizardTick();
       if (w && w.done) { buildControls(); showPanel('controls'); }
-      else $('wizText').textContent = Input.wizardText() + (w ? `  (${w.step + 1} of ${Input.WIZ.length})` : '');
+      else $('wizText').textContent = Input.wizardText();
     }
   } else if (replay.on) {
     if (tp.pause || tp.back) { stopReplay(); showPanel('pause'); }
@@ -1024,7 +1057,7 @@ function frame(now) {
     }
     const A = assistFor(inp.device);
     const pin = { steer, throttle: inp.throttle, brake: inp.brake, handbrake: inp.handbrake, clutch: inp.clutch, trick: inp.trick, steerMode: inp.steerMode,
-      counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, swingAssist: A.swing, gyro: A.gyro != null ? A.gyro : 0.5, manual: settings.manual, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
+      counterAssist: A.counter, spinAssist: A.spin, spinStart: A.spinStart * DEG, slipLimit: A.slip, swingAssist: A.swing, gyro: A.gyro != null ? A.gyro : 0.5, manual: inp.manual != null ? inp.manual : settings.manual, gearSel: inp.gearSel, manualShift: tp.up ? 1 : tp.down ? -1 : 0 };
     // in the air: controller stick up/down leans (Throttle Bots style); keyboard / phone lean with gas and brake
     pin.lean = inp.device === 'pad' ? -inp.lean : (inp.throttle - inp.brake) * 0.7;
     pin.airAssist = inp.steerMode === 'wheel' ? 0 : 0.8;
@@ -1039,7 +1072,8 @@ function frame(now) {
     if (wasAir > 0.35 && car.airT === 0) { const p = clamp(wasAir / 1.5, 0, 1); Sound.thump(0.4 + 0.6 * p); Haptics.hit('land', p); }
     // exhaust crackle + flames: lifting off at high revs, upshifts, bouncing off the limiter
     if (thr0 > 0.6 && inp.throttle < 0.15 && car.rpm > 4300) crackleT = 0.8;
-    if (car.gear > g0 && g0 > 0) firePop(0.9);
+    if (car.gear > lastGear && lastGear > 0) firePop(0.9);
+    if (car.gear !== 0) lastGear = car.gear;
     if (car.rpm > car.P.redline - 120 && inp.throttle > 0.9 && Math.random() < dt * 6) firePop(0.6);
     if (crackleT > 0) { crackleT -= dt; if (Math.random() < dt * 14) firePop(0.4 + Math.random() * 0.5); }
     if (car.gear !== g0) Haptics.hit('shift');

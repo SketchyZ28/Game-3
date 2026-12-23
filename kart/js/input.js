@@ -106,64 +106,138 @@ const Input = (function () {
   // ---------------- wheel / rig setup wizard ----------------
   // A "rig" can be several USB devices: e.g. wheel base + separate pedals + a USB e-brake.
   // Each step watches EVERY connected device and remembers which one (and which axis / button) moved.
-  const rig = Store.get('rig', null);                           // { steer:{dev,i,left,right,min,max,inv}, gas:{dev,type,i,rest,full}, brake, hb, clutch, degrees }
-  let rigMap = rig;
+  // Pedals and e-brakes also learn where they REST: each step waits for you to let go, so releasing one
+  // pedal can't be mistaken for pressing the next one.
+  // map: { steer:{dev,i,left,right,min,max,inv}, gas:{dev,type,i,rest,full}, brake, hb, clutch, degrees,
+  //        up/down:{dev,i} sequential shifter or paddles, gears:{1..6,R:{dev,i}} H-pattern, shift:'auto'|'seq'|'h' }
+  const PEDALS = ['gas', 'brake', 'hb', 'clutch'];
+  // older setups could store "letting go of the brake" as the e-brake or clutch: drop those
+  function heal(m) {
+    if (!m) return m;
+    PEDALS.forEach((k, n) => {
+      const q = m[k]; if (!q || q.type !== 'axis') return;
+      for (const j of PEDALS.slice(0, n)) { const o = m[j];
+        if (o && o.type === 'axis' && o.dev === q.dev && o.i === q.i && Math.abs(q.rest - o.full) < 0.3) { delete m[k]; m.healed = true; return; } }
+    });
+    return m;
+  }
+  let rigMap = heal(Store.get('rig', null));
   let wiz = null;
-  const snap = () => { const o = {}; for (const g of pads()) o[g.id + '#' + g.index] = { id: g.id, axes: g.axes.slice(), b: g.buttons.map(x => x.value || (x.pressed ? 1 : 0)) }; return o; };
-  function wizardStart() {
+  const bv = b => b ? (b.value || (b.pressed ? 1 : 0)) : 0;
+  const snap = () => { const o = {}; for (const g of pads()) o[g.id + '#' + g.index] = { id: g.id, axes: g.axes.slice(), b: g.buttons.map(bv) }; return o; };
+  const SHIFT_STEPS = [
+    ['up', 'Shift UP one gear (stick or paddle)'],
+    ['down', 'Shift DOWN one gear'],
+  ];
+  const WIZ = {
+    rig: [
+      ['steerL', 'Turn the WHEEL all the way LEFT and hold it'],
+      ['steerR', 'Now all the way RIGHT and hold it'],
+      ['gas', 'Press the GAS pedal all the way down'],
+      ['brake', 'Press the BRAKE pedal all the way down'],
+      ['hb', 'Pull the E-BRAKE (or press the button you want for it)'],
+      ['clutch', 'Press the CLUTCH pedal (or a button). Skip if you have none'],
+    ],
+    seq: SHIFT_STEPS,
+    h: [1, 2, 3, 4, 5, 6].map(n => ['g' + n, (n === 1 ? 'Start in neutral, then put' : 'Put') + ' the shifter in gear ' + n]).concat([['gR', 'Put the shifter in REVERSE (G25: push the stick down, then into 6th)']]),
+  };
+  function wizardStart(kind) {
     if (!pads().length) return null;
-    wiz = { step: 0, base: snap(), map: Object.assign({ degrees: 900 }, rigMap || {}), hold: 0, cand: null };
+    kind = WIZ[kind] ? kind : 'rig';
+    wiz = { kind, steps: WIZ[kind], step: 0, base: snap(), map: Object.assign({ degrees: 900 }, JSON.parse(JSON.stringify(rigMap || {}))), hold: 0, cand: null, wait: null, used: [] };
+    delete wiz.map.healed;
     return wiz;
   }
-  const WIZ = [
-    ['steerL', 'Turn the WHEEL all the way LEFT and hold it'],
-    ['steerR', 'Now all the way RIGHT and hold it'],
-    ['gas', 'Press the GAS pedal all the way down'],
-    ['brake', 'Press the BRAKE pedal all the way down'],
-    ['hb', 'Pull the E-BRAKE (or press the button you want for it)'],
-    ['clutch', 'Press the CLUTCH pedal (or a button). Skip if you have none'],
-  ];
+  function nextStep() {
+    wiz.step++; wiz.hold = 0; wiz.cand = null; wiz.wait = null; wiz.base = snap();
+    return wiz.step >= wiz.steps.length ? finish() : wiz;
+  }
+  // after a pedal / button is learned: wait for it to be let go, and learn its true resting position
+  function waitRelease() {
+    const w = wiz.wait, g = pads().find(p => p.id === w.dev); if (!g) return wiz;
+    if (w.btn) { w.n = bv(g.buttons[w.i]) < 0.3 ? w.n + 1 : 0; return w.n > 2 ? nextStep() : wiz; }
+    const m = w.m, v = g.axes[w.i];
+    if ((v - m.full) * (m.full - m.rest) > 0) m.full = v;            // pressed further than we first saw
+    const away = Math.abs(v - m.full) > 0.4 * Math.abs(m.full - m.rest);
+    w.n = away && Math.abs(v - w.v) < 0.02 ? w.n + 1 : 0; w.v = v;
+    if (w.n > 15) { m.rest = v; return nextStep(); }
+    return wiz;
+  }
   function wizardTick() {
     if (!wiz) return null;
-    const [key] = WIZ[wiz.step];
+    if (wiz.wait) return waitRelease();
+    const [key] = wiz.steps[wiz.step], m = wiz.map, isShift = wiz.kind !== 'rig', isSteer = key === 'steerL' || key === 'steerR';
     let best = 0, hit = null;
     for (const g of pads()) {
-      const k = g.id + '#' + g.index, base = wiz.base[k]; if (!base) { wiz.base[k] = { id: g.id, axes: g.axes.slice(), b: g.buttons.map(x => x.value || 0) }; continue; }
-      g.axes.forEach((v, i) => { const d = Math.abs(v - base.axes[i]); if (d > best) { best = d; hit = { dev: g.id, i, v, rest: base.axes[i], btn: false }; } });
-      g.buttons.forEach((x, i) => { const v = x.value || (x.pressed ? 1 : 0); if (v - base.b[i] > 0.6 && best < 0.9) { best = 0.9; hit = { dev: g.id, i, v, btn: true }; } });
+      const k = g.id + '#' + g.index, base = wiz.base[k]; if (!base) { wiz.base[k] = { id: g.id, axes: g.axes.slice(), b: g.buttons.map(bv) }; continue; }
+      if (!isShift) g.axes.forEach((v, i) => {
+        if (!isSteer && m.steer && m.steer.dev === g.id && m.steer.i === i) return;       // the wheel turning back isn't a pedal
+        const d = Math.abs(v - base.axes[i]); if (d > best) { best = d; hit = { dev: g.id, i, v, rest: base.axes[i], btn: false }; }
+      });
+      if (!isSteer) g.buttons.forEach((x, i) => {
+        const v = bv(x); base.b[i] = Math.min(base.b[i], v);
+        if (wiz.used.includes(g.id + '|' + i)) return;
+        if (v - base.b[i] > 0.6 && best < 0.9) { best = 0.9; hit = { dev: g.id, i, v, btn: true }; }
+      });
     }
-    if (hit && best > 0.45) {
-      if (wiz.cand && wiz.cand.dev === hit.dev && wiz.cand.i === hit.i && wiz.cand.btn === hit.btn) wiz.hold++; else { wiz.cand = hit; wiz.hold = 0; }
-      if (wiz.hold > 30) {
-        const m = wiz.map;
-        if (key === 'steerL') m.steer = { dev: hit.dev, i: hit.i, left: hit.v };
-        else if (key === 'steerR') { const st = m.steer && m.steer.dev === hit.dev && m.steer.i === hit.i ? m.steer : { dev: hit.dev, i: hit.i, left: -hit.v }; st.right = hit.v; st.min = Math.min(st.left, st.right); st.max = Math.max(st.left, st.right); st.inv = st.left > st.right; m.steer = st; }
-        else if (hit.btn) m[key] = { dev: hit.dev, type: 'button', i: hit.i };
-        else m[key] = { dev: hit.dev, type: 'axis', i: hit.i, rest: hit.rest, full: hit.v };
-        wiz.step++; wiz.hold = 0; wiz.cand = null; wiz.base = snap();
-        if (wiz.step >= WIZ.length) return finish();
-      }
-    } else { wiz.hold = 0; wiz.cand = null; }
+    if (!hit || best <= 0.45) { wiz.hold = 0; wiz.cand = null; return wiz; }
+    if (wiz.cand && wiz.cand.dev === hit.dev && wiz.cand.i === hit.i && wiz.cand.btn === hit.btn
+      && (hit.btn || Math.abs(hit.v - wiz.cand.v) < (isSteer ? 0.01 : 0.03))) wiz.hold++;       // must be held STILL: a 900 degree wheel takes a while to reach its stop
+    else { wiz.cand = hit; wiz.hold = 0; }
+    if (wiz.hold < (wiz.kind === 'seq' ? 0 : wiz.kind === 'h' ? 8 : 45)) return wiz;       // a sequential stick only taps its button
+    if (key === 'steerL') { m.steer = { dev: hit.dev, i: hit.i, left: hit.v }; return nextStep(); }
+    if (key === 'steerR') { const st = m.steer && m.steer.dev === hit.dev && m.steer.i === hit.i ? m.steer : { dev: hit.dev, i: hit.i, left: -hit.v }; st.right = hit.v; st.min = Math.min(st.left, st.right); st.max = Math.max(st.left, st.right); st.inv = st.left > st.right; m.steer = st; return nextStep(); }
+    if (hit.btn) wiz.used.push(hit.dev + '|' + hit.i);
+    if (wiz.kind === 'h') { m.gears = m.gears || {}; m.gears[key.slice(1)] = { dev: hit.dev, i: hit.i }; m.shift = 'h'; }
+    else if (wiz.kind === 'seq') { m[key] = { dev: hit.dev, i: hit.i }; m.shift = 'seq'; }
+    else m[key] = hit.btn ? { dev: hit.dev, type: 'button', i: hit.i } : { dev: hit.dev, type: 'axis', i: hit.i, rest: hit.rest, full: hit.v };
+    wiz.wait = { dev: hit.dev, i: hit.i, btn: hit.btn, m: m[key], v: hit.v, n: 0 };
     return wiz;
   }
   function finish() { rigMap = wiz.map; Store.set('rig', rigMap); const d = wiz; wiz = null; d.done = true; return d; }
-  function wizardSkip() { if (!wiz) return; wiz.step++; wiz.hold = 0; wiz.base = snap(); if (wiz.step >= WIZ.length) finish(); }
+  // skipping means "I don't have this one", so an old (maybe wrong) mapping goes away too
+  function wizardSkip() {
+    if (!wiz) return null; const [key] = wiz.steps[wiz.step];
+    if (!wiz.wait) { if (wiz.kind === 'h') { if (wiz.map.gears) delete wiz.map.gears[key.slice(1)]; } else if (!key.startsWith('steer')) delete wiz.map[key]; }
+    return nextStep();
+  }
   function wizardCancel() { wiz = null; }
-  function wizardText() { return wiz ? WIZ[wiz.step][1] : ''; }
+  function wizardText() { return !wiz ? '' : (wiz.wait ? (wiz.kind === 'h' ? 'Got it! Back to neutral' : 'Got it! Now let go') : wiz.steps[wiz.step][1]) + `  (${wiz.step + 1} of ${wiz.steps.length})`; }
   function rigSetting(k, v) { if (!rigMap) rigMap = {}; if (v === undefined) return rigMap[k]; rigMap[k] = v; Store.set('rig', rigMap); }
-  const rigDevs = () => rigMap ? new Set(['steer', 'gas', 'brake', 'hb', 'clutch'].map(k => rigMap[k] && rigMap[k].dev).filter(Boolean)) : new Set();
+  const hasGears = () => !!(rigMap && rigMap.gears && Object.keys(rigMap.gears).length);
+  const hasSeq = () => !!(rigMap && rigMap.up && rigMap.down);
+  const rigParts = () => rigMap ? ['steer', 'gas', 'brake', 'hb', 'clutch', 'up', 'down'].map(k => rigMap[k]).concat(Object.values(rigMap.gears || {})).filter(Boolean) : [];
+  const rigDevs = () => new Set(rigParts().map(m => m.dev));
+  const seen = {};                                              // axes read exactly 0 until a device sends its first report
   function readRig() {
     const byId = {}; for (const g of pads()) if (!byId[g.id]) byId[g.id] = g;
     const val = m => {
       if (!m) return 0; const g = byId[m.dev]; if (!g) return 0;
-      if (m.type === 'button') { const b = g.buttons[m.i]; return b ? (b.value || (b.pressed ? 1 : 0)) : 0; }
+      if (m.type === 'button') return bv(g.buttons[m.i]);
       const raw = g.axes[m.i]; if (raw == null) return 0;
-      return clamp((raw - m.rest) / ((m.full - m.rest) || 1), 0, 1);
+      const k = m.dev + '|' + m.i; if (raw !== 0) seen[k] = 1; else if (!seen[k]) return 0;
+      return clamp(((raw - m.rest) / ((m.full - m.rest) || 1) - 0.03) / 0.94, 0, 1);
     };
     let st = 0;
     const s = rigMap.steer, gs = s && byId[s.dev];
-    if (gs && gs.axes[s.i] != null) { const c = (s.min + s.max) / 2, h = (s.max - s.min) / 2 || 1; st = clamp((gs.axes[s.i] - c) / h, -1, 1); if (!s.inv) st = -st; }
-    return { steer: st, throttle: val(rigMap.gas), brake: val(rigMap.brake), handbrake: val(rigMap.hb), clutch: val(rigMap.clutch), wheel: true, id: 'rig', deg: rigMap.degrees || 900 };
+    if (gs && gs.axes[s.i] != null) {
+      const raw = gs.axes[s.i]; let c = (s.min + s.max) / 2, h = (s.max - s.min) / 2 || 1;
+      if (Math.abs(c) < 0.35) {                                  // wheels centre at 0: use the furthest it has ever turned, both ways
+        const far = Math.max(Math.abs(s.min), Math.abs(s.max));
+        if (Math.abs(raw) > far + 0.01) { s.min = -Math.abs(raw); s.max = Math.abs(raw); Store.set('rig', rigMap); }   // turned past what setup learned: grow to fit
+        c = 0; h = Math.max(far, Math.abs(raw)) || 1;
+      }
+      st = clamp((raw - c) / h, -1, 1); if (!s.inv) st = -st;
+    }
+    // H-pattern: the gear is wherever the stick is; between gates = neutral. Shifter unplugged = null (no H-pattern).
+    let gearSel = null;
+    if (rigMap.shift === 'h' && hasGears()) for (const [k, m] of Object.entries(rigMap.gears)) {
+      const g = byId[m.dev]; if (!g) continue;
+      if (gearSel === null) gearSel = 0;
+      if (bv(g.buttons[m.i]) > 0.5) gearSel = k === 'R' ? -1 : +k;
+    }
+    const manual = rigMap.shift === 'auto' ? false : rigMap.shift === 'seq' && hasSeq() ? true : null;     // null = the Settings switch decides
+    return { steer: st, throttle: val(rigMap.gas), brake: val(rigMap.brake), handbrake: val(rigMap.hb), clutch: val(rigMap.clutch), gearSel, manual, wheel: true, id: 'rig', deg: rigMap.degrees || 900 };
   }
 
   // ---------------- per-frame poll ----------------
@@ -188,7 +262,15 @@ const Input = (function () {
       if (rd.has(g.id)) {                                   // part of the wheel rig: read together below
         const p = prev[g.index] || (prev[g.index] = { axes: g.axes.slice(), b: g.buttons.map(() => 0) });
         g.axes.forEach((v, i) => { if (Math.abs(v - (p.axes[i] || 0)) > 0.03) rigAct = true; });
-        g.buttons.forEach((b, i) => { const v = b.value || (b.pressed ? 1 : 0); if (v > 0.5 && p.b[i] <= 0.5) { rigAct = true; if (i === 9 || i === 8) taps.pause = 1; } p.b[i] = v; });
+        g.buttons.forEach((b, i) => { const v = b.value || (b.pressed ? 1 : 0); if (v > 0.5 && p.b[i] <= 0.5) { rigAct = true;
+          const is = m => m && m.dev === g.id && m.i === i;
+          if (!wiz) {
+            if (rigMap.shift === 'seq' && is(rigMap.up)) taps.up = 1;
+            else if (rigMap.shift === 'seq' && is(rigMap.down)) taps.down = 1;
+            // pause only from the steering wheel itself: a G25 shifter's 1st and 2nd are buttons 8 and 9
+            else if ((i === 9 || i === 8) && rigMap.steer && rigMap.steer.dev === g.id && !rigParts().some(m => m.type !== 'axis' && m !== rigMap.steer && is(m))) taps.pause = 1;
+          }
+        } p.b[i] = v; });
         p.axes = g.axes.slice(); continue;
       }
       const p = prev[g.index] || (prev[g.index] = { axes: g.axes.slice(), b: g.buttons.map(() => 0) });
@@ -208,7 +290,8 @@ const Input = (function () {
         r = { steer: -Math.sign(lx) * Math.pow(Math.abs(lx), 1.35), throttle: btn(g, 7), brake: btn(g, 6), handbrake: Math.max(btn(g, 0), btn(g, 5)), clutch: btn(g, 1), trick: btn(g, 4), lean: dz(g.axes[1] || 0, 0.15), wheel: false, id: g.id };
       }
       g.buttons.forEach((b, i) => { const v = btn(g, i); if (v > 0.5 && p.b[i] <= 0.5) { act = 1;
-        if (!wheel) { if (i === 3) taps.camera = 1; if (i === 2) taps.reset = 1; if (i === 9) taps.pause = 1; if (i === 8) taps.telemetry = 1; if (i === 4) taps.down = 1; if (i === 5 && false) taps.up = 1; if (i === 1) taps.back = 1; if (i === 0) taps.ok = 1; if (i === 12) taps.uiUp = 1; if (i === 13) taps.uiDown = 1; if (i === 14) taps.uiLeft = 1; if (i === 15) taps.uiRight = 1; }
+        if (wiz && g.mapping !== 'standard') { /* being set up: don't press menu buttons */ }
+        else if (!wheel) { if (i === 3) taps.camera = 1; if (i === 2) taps.reset = 1; if (i === 9) taps.pause = 1; if (i === 8) taps.telemetry = 1; if (i === 4) taps.down = 1; if (i === 5 && false) taps.up = 1; if (i === 1) taps.back = 1; if (i === 0) taps.ok = 1; if (i === 12) taps.uiUp = 1; if (i === 13) taps.uiDown = 1; if (i === 14) taps.uiLeft = 1; if (i === 15) taps.uiRight = 1; }
         else { const m = wheelMaps[g.id] || {}; if (m.reset && m.reset.i === i) taps.reset = 1; if (i === 9 || i === 8) taps.pause = 1; if (i === 4) taps.up = 1; if (i === 5) taps.down = 1; }
       } p.b[i] = v; });
       p.axes = g.axes.slice();
@@ -223,6 +306,7 @@ const Input = (function () {
     else { src = kb; out.device = 'keyboard'; }
     // keyboard always works on top of everything for menus/reset
     out.steer = src.steer; out.throttle = src.throttle; out.brake = src.brake; out.handbrake = src.handbrake; out.clutch = src.clutch || 0; out.lean = src.lean || 0; out.trick = src.trick || kb.trick || 0;
+    out.gearSel = src.gearSel == null ? null : src.gearSel; out.manual = src.manual == null ? null : src.manual;
     out.steerMode = src.wheel ? 'wheel' : 'pad';
     out.wheelDeg = src.deg || 0;
     out.taps = taps;
@@ -230,5 +314,5 @@ const Input = (function () {
   }
 
   return { poll, pads, isWheel, buildTouch, showTouch, isTouch, tilt, tiltEnable, tiltOff, tiltCenter, touchSettings: tset,
-           wizardStart, wizardTick, wizardSkip, wizardCancel, wizardText, wheelMaps, rigSetting, get rig() { return rigMap; }, rigDevs, WIZ, get last() { return last; } };
+           wizardStart, wizardTick, wizardSkip, wizardCancel, wizardText, wheelMaps, rigSetting, hasGears, hasSeq, readRig: () => rigMap ? readRig() : null, get rig() { return rigMap; }, rigDevs, get last() { return last; } };
 })();

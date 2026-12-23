@@ -12,7 +12,10 @@
 // the steering ratio, plus a little kerb texture and wall jolts.
 // =========================================================
 const FFB = (function () {
-  const cfg = Object.assign({ gain: 0.7, invert: false, maxNm: 7 }, Store.get('ffb', {}));
+  const cfg = Object.assign({ gain: 0.7, invert: false }, Store.get('ffb', {}));
+  // No power steering: steady cornering is about 25-50 N·m at the column (tested), far more than any wheel base makes.
+  // This much column torque = full force, so the feel scales down instead of sitting pinned at maximum.
+  const FULL_NM = 55;
   const LOGI = 0x046d, PIDS = [0xc24f, 0xc29b, 0xc299, 0xc29a, 0xc298, 0xc294, 0xc262];
   let dev = null, lastByte = -1, lastSend = 0, status = 'not connected';
   const supported = typeof navigator !== 'undefined' && 'hid' in navigator;
@@ -28,11 +31,23 @@ const FFB = (function () {
       status = 'connected: ' + dev.productName; return true;
     } catch (e) { status = 'could not connect: ' + e.message; dev = null; return false; }
   }
+  // read-only: save the HID description of a Moza base (nothing is sent to the wheel)
+  async function saveInfo() {
+    if (!supported) return 'Needs Chrome or Edge on a computer';
+    try {
+      const list = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x346e }] });
+      if (!list.length) return 'No Moza picked';
+      const info = list.map(x => ({ name: x.productName, vid: x.vendorId, pid: x.productId, collections: x.collections }));
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(info, null, 1)], { type: 'application/json' }));
+      a.download = 'moza-r9.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      return 'Saved moza-r9.json to Downloads';
+    } catch (e) { return 'Could not read it: ' + e.message; }
+  }
   // torqueNm: steering-column torque (+ = pulling to the left)
   function update(torqueNm, extra) {
     if (!dev) return;
     const now = performance.now(); if (now - lastSend < 8) return; lastSend = now;
-    let f = clamp((torqueNm / cfg.maxNm) * cfg.gain + (extra || 0), -1, 1);
+    let f = clamp((torqueNm / FULL_NM) * cfg.gain + (extra || 0), -1, 1);
     if (cfg.invert) f = -f;
     const b = clamp(Math.round(0x80 - f * 127), 0, 255);
     if (b === lastByte) return; lastByte = b;
@@ -40,5 +55,5 @@ const FFB = (function () {
   }
   async function stop() { if (dev) await send([0x13, 0, 0, 0, 0, 0, 0]); }
   function set(k, v) { cfg[k] = v; Store.set('ffb', cfg); }
-  return { connect, update, stop, set, cfg, supported, get status() { return status; }, get on() { return !!dev; } };
+  return { connect, saveInfo, update, stop, set, cfg, supported, get status() { return status; }, get on() { return !!dev; } };
 })();

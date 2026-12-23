@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-23f';
+const BUILD = '2026-12-23g';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -954,6 +954,7 @@ function buildControls() {
     <p>Status: <b>${FFB.on ? FFB.ready ? 'ON · ' + FFB.status : 'CONNECTED, but no force until you do the nudge test below' : 'OFF · ' + FFB.status}</b></p>
     <button data-nav data-act="ffb">${FFB.on ? 'Disconnect wheel FFB' : 'Connect wheel FFB'}</button>
     ${FFB.on ? `<div class="help">${FFB.ready ? 'Ready. Forces come on when you drive with the wheel.' : '<b>One check first: no driving force until this is done.</b>'} Hold the rim loosely with your thumbs outside the spokes, press the nudge button, and say which way it turned.</div>
+    <div class="help">${FFB.status}</div>
     <button data-nav data-act="ffbNudge">Nudge the wheel (should go LEFT)</button>
     <button data-nav data-act="ffbLeft">It went left</button><button data-nav data-act="ffbRight">It went right</button><button data-nav data-act="ffbNone">It didn't move</button>` : ''}
     <label>Max force (Moza) <b id="ffbLimV">${Math.round(FFB.cfg.limit * 100)}%</b><input data-nav type="range" id="ffbLim" min="0.1" max="0.6" step="0.05" value="${FFB.cfg.limit}"></label>

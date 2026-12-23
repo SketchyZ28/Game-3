@@ -67,18 +67,28 @@ const FFB = (function () {
     if (!R.mag) throw new Error('this wheel has no constant force');
     const send = (l, vals) => dev.sendReport(l.id, pack(l, vals));
     // same start-up order as the Linux driver that supports these bases
-    await send(R.ctl, [[U.reset, 1]]); await wait(60);
+    // Ask for a slot for one constant force, then read back which slot (1-10) we were given. The reply may or may not
+    // start with its own report number (and on Windows can lose its last byte), so go by the first byte, not the length.
+    let block = 0, reply = 'none', note = '';
+    const maxBlock = 40;
+    const ask = async pause => {
+      await dev.sendFeatureReport(R.create.id, pack(R.create, [[U.constant]]));
+      for (let i = 0; i < 12 && !block; i++) {
+        await wait(pause);
+        let b; try { const d = await dev.receiveFeatureReport(R.load.id); b = new Uint8Array(d.buffer, d.byteOffset, d.byteLength); } catch (e) { reply = e.message; continue; }
+        reply = Array.from(b.slice(0, 5)).map(x => x.toString(16).padStart(2, '0')).join(' ') + ' (' + b.length + ')';
+        const v = b[0] === R.load.id ? b[1] : b[0];
+        if (v >= 1 && v <= maxBlock) block = v;
+      }
+    };
+    await send(R.ctl, [[U.reset, 1]]); await wait(100);
     await send(R.ctl, [[U.stopAll, 1]]); await wait(20);
     await send(R.ctl, [[U.actOn, 1]]); await wait(20);
-    await dev.sendFeatureReport(R.create.id, pack(R.create, [[U.constant]]));
-    let block = 0;
-    for (let i = 0; i < 40 && !block; i++) {
-      await wait(10);
-      const d = await dev.receiveFeatureReport(R.load.id), b = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
-      const v = b[0] === R.load.id && b.length > R.load.bytes ? b[1] : b[0];                  // some browsers include the report number
-      if (v >= 1 && v <= 40 && v !== R.load.id) block = v;
-    }
-    if (!block) throw new Error('the wheel did not accept the effect');
+    await ask(15);
+    if (!block) { await send(R.ctl, [[U.actOn, 1]]); await wait(300); await ask(40); }      // some bases need a moment after the reset
+    // No answer we can read: these bases number their slots from 1 and we just cleared them, so use slot 1. Harmless if
+    // wrong (nothing moves), and the nudge test shows whether it worked.
+    if (!block) { block = 1; note = ' [slot reply: ' + reply + ']'; }
     const mag = v => send(R.mag, [[U.block, block], [U.magnitude, v]]);
     await mag(0);
     await send(R.effect, [[U.block, block], [U.constant], [U.duration, 0xffff], [U.gain, 255], [U.dirOn, 1], [U.dirX, 9000]]);   // endless, along the wheel's axis
@@ -86,7 +96,7 @@ const FFB = (function () {
     await send(R.gain, [[U.devGain, 255]]);
     await send(R.op, [[U.block, block], [U.start], [U.loops, 1]]);
     let last = 0;
-    return { kind: 'pid', dev,
+    return { kind: 'pid', dev, note,
       force: async f => { const v = clamp(Math.round(f * 32767), -32767, 32767); if (v === last) return; last = v; await mag(v); },
       close: async () => { await mag(0); await send(R.op, [[U.block, block], [U.stop]]); await send(R.ctl, [[U.stopAll, 1]]); } };
   }
@@ -100,7 +110,7 @@ const FFB = (function () {
       if (!list.length) { status = 'no wheel picked'; return false; }
       dev = list[0]; if (!dev.opened) await dev.open();
       out = 0; ramp = 0; wheel = dev.vendorId === LOGI ? await logitech(dev) : await pid(dev);
-      status = 'connected: ' + dev.productName; return true;
+      status = 'connected: ' + dev.productName + (wheel.note || ''); return true;
     } catch (e) { status = 'could not connect: ' + e.message; wheel = null; try { if (dev && dev.opened) await dev.close(); } catch (e2) {} return false; }
   }
   async function disconnect() { const w = wheel; wheel = null; out = 0; status = 'not connected'; if (w) { try { await w.close(); } catch (e) {} try { await w.dev.close(); } catch (e) {} } }

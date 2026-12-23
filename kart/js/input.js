@@ -14,7 +14,7 @@ const Input = (function () {
   addEventListener('keydown', e => {
     keys[e.code] = true; if (!e.repeat) tapped.add(e.code);
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-    last = 'keyboard';
+    if (/^(Arrow(Up|Down|Left|Right)|Key[WASD]|Space)$/.test(e.code)) last = 'keyboard';      // only driving keys take over: Esc to pause keeps the wheel in charge
   });
   addEventListener('keyup', e => { keys[e.code] = false; });
   let kSteer = 0;
@@ -261,7 +261,7 @@ const Input = (function () {
     for (const g of pads()) {
       if (rd.has(g.id)) {                                   // part of the wheel rig: read together below
         const p = prev[g.index] || (prev[g.index] = { axes: g.axes.slice(), b: g.buttons.map(() => 0) });
-        g.axes.forEach((v, i) => { if (Math.abs(v - (p.axes[i] || 0)) > 0.03) rigAct = true; });
+        g.axes.forEach((v, i) => { if (Math.abs(v - (p.axes[i] || 0)) > 0.03) { rigAct = true; p.axes[i] = v; } });      // since it last counted, so slow turning takes over too
         g.buttons.forEach((b, i) => { const v = b.value || (b.pressed ? 1 : 0); if (v > 0.5 && p.b[i] <= 0.5) { rigAct = true;
           const is = m => m && m.dev === g.id && m.i === i;
           if (!wiz) {
@@ -271,7 +271,7 @@ const Input = (function () {
             else if ((i === 9 || i === 8) && rigMap.steer && rigMap.steer.dev === g.id && !rigParts().some(m => m.type !== 'axis' && m !== rigMap.steer && is(m))) taps.pause = 1;
           }
         } p.b[i] = v; });
-        p.axes = g.axes.slice(); continue;
+        continue;
       }
       const p = prev[g.index] || (prev[g.index] = { axes: g.axes.slice(), b: g.buttons.map(() => 0) });
       let act = 0;

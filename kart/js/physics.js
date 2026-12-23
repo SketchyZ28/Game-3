@@ -655,7 +655,7 @@
       const a = Math.abs(inp.steer || 0), sliding = assist > 0 && spd > 4 ? Math.min(1, Math.abs(this.slipAngle) / 0.12) : 0;
       Kh = P.handKLoose + (P.handK - P.handKLoose) * Math.min(1, Math.max(a * 1.6, sliding, Math.abs(gyroOut) * 6)); Ch = P.handC;
     }
-    this.steerTorque = steerTorque;
+    this.steerTorque = steerTorque; this.stSum = (this.stSum || 0) + steerTorque; this.stN = (this.stN || 0) + 1;   // averaged per frame for the wheel's force
     // implicit (stable) update of the steering angle
     const J = P.steerJ, c = P.steerDamp + Ch;
     const acc0 = (Kh * (target - this.steer) + steerTorque - c * this.steerVel) / J;

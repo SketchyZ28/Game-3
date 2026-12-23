@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-23e';
+const BUILD = '2026-12-23f';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -597,7 +597,7 @@ function updateHUD(dt) {
   // steering feel meter: real kingpin torque
   const ft = clamp(car.steerTorque / 450, -1, 1);
   $('ffbFill').style.left = (50 + Math.min(0, -ft) * 50) + '%'; $('ffbFill').style.width = Math.abs(ft) * 50 + '%';
-  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (lastInp.gearSel != null ? ' · H-pattern' : (lastInp.manual != null ? lastInp.manual : settings.manual) ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' : '');
+  $('dev').textContent = { keyboard: 'keyboard', pad: 'controller', wheel: 'wheel', touch: 'touch' }[lastInp.device] + (lastInp.gearSel != null ? ' · H-pattern' : (lastInp.manual != null ? lastInp.manual : settings.manual) ? ' · manual' : '') + (lastInp.device === 'wheel' ? ' · no assists' + (FFB.supported ? ' · ' + FFB.note : '') : '');
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) $('flash').style.opacity = 0; }
   updateTyreHud(); updateGeoView();
   if (settings.telemetry) {
@@ -767,7 +767,9 @@ document.addEventListener('click', e => {
   if (a === 'wizCancel') { Input.wizardCancel(); buildControls(); showPanel('controls'); }
   if (a === 'wizSkip') { const w = Input.wizardSkip(); if (w && w.done) { buildControls(); showPanel('controls'); } }
   if (a === 'wheelInfo') FFB.saveInfo().then(m => flash(m));
-  if (a === 'ffb') (FFB.on ? FFB.disconnect() : FFB.connect()).then(() => buildControls());
+  if (a === 'ffb') { if (!FFB.on) flash('Pick your wheel in the browser popup'); (FFB.on ? FFB.disconnect() : FFB.connect()).then(() => {
+    buildControls(); flash(!FFB.on ? 'Force feedback: ' + FFB.status : FFB.ready ? 'Wheel connected: force feedback is on' : 'Connected! Now do the nudge test');
+    const n = document.querySelector('[data-act=ffbNudge], [data-act=ffb]'); if (n) n.scrollIntoView({ block: 'center' }); }); }
   if (a === 'ffbNudge') FFB.nudge();
   if (a === 'ffbLeft' || a === 'ffbRight' || a === 'ffbNone') { FFB.answer({ ffbLeft: 'left', ffbRight: 'right', ffbNone: 'none' }[a]); buildControls(); flash(a === 'ffbNone' ? 'Next nudge will be a bit stronger' : 'Direction saved: force feedback is ready'); }
   if (a === 'tilt') { (Input.tilt.on ? (Input.tiltOff(), Promise.resolve()) : Input.tiltEnable()).then(() => buildControls()); }
@@ -917,6 +919,7 @@ function buildGarage() {
 // tape-measured on the real car, inches -> m
 const CAMARO = (I => ({ wheelbase: 100 * I, trackWF: 1.7870, trackWR: 1.6754,               // tyre centres (80" and 75-77" outside, less one tyre width)
   tyreDF: 0.6532, tyreDR: 0.6612, tyreWF: 0.245, tyreWR: 0.255,                          // 245/40R18 front, 255/40R18 rear
+  yawInertia: 2600,                                                                     // estimate, until the Assetto Corsa car's numbers are in
   engine: 'sbc400', redline: 7500, gearbox: 'camaro4', gears: [2.88, 1.91, 1.33, 1.00], reverse: 2.78, final: 3.00,
   strutTopV: 16 * I, bjV: -6 * I, lcaU: -0.6395,                                        // from hub centre; arm pivots 20" apart
   kpi: Math.atan(9.5 / 22), scrub: 0.0309, caster: 6 * Math.PI / 180, trail: 0.0683,                                                // from 43" strut tops and 62" lower heims; heim 50 mm ahead of the hub + 6 deg caster = 68 mm at the ground
@@ -947,7 +950,8 @@ function buildControls() {
     <label>Steering ratio (0 = full lock at full wheel turn) <input data-nav type="number" id="wRatio" step="0.5" min="0" max="30" value="${settings.wheelRatio}"></label>
     <h3>Force feedback (beta)</h3>
     <div class="help">Browsers can't drive wheel motors normally. On Chrome or Edge on a computer this can talk straight to a Moza R9 (and probably other Moza bases) or Logitech G25 / G27 / G29 / Driving Force GT. It sends the real steering torque from the kingpins: self-centring, jacking load, the tug when the fronts slide.
-    Other wheels still drive fine, just without force. Status: ${FFB.status}</div>
+    Other wheels still drive fine, just without force. Moza: connect it each time you open the game.</div>
+    <p>Status: <b>${FFB.on ? FFB.ready ? 'ON · ' + FFB.status : 'CONNECTED, but no force until you do the nudge test below' : 'OFF · ' + FFB.status}</b></p>
     <button data-nav data-act="ffb">${FFB.on ? 'Disconnect wheel FFB' : 'Connect wheel FFB'}</button>
     ${FFB.on ? `<div class="help">${FFB.ready ? 'Ready. Forces come on when you drive with the wheel.' : '<b>One check first: no driving force until this is done.</b>'} Hold the rim loosely with your thumbs outside the spokes, press the nudge button, and say which way it turned.</div>
     <button data-nav data-act="ffbNudge">Nudge the wheel (should go LEFT)</button>
@@ -956,7 +960,7 @@ function buildControls() {
     <label>Damping (Moza) <input data-nav type="range" id="ffbDamp" min="0.3" max="1" step="0.05" value="${FFB.cfg.damp}"></label>
     <button data-nav data-act="wheelInfo">Save wheel info (Moza)</button>
     <div class="help">Saves a small file listing what your Moza base can do, for troubleshooting. It only reads: the wheel won't move.</div>
-    <label>FFB strength <input data-nav type="range" id="ffbGain" min="0" max="1.5" step="0.05" value="${FFB.cfg.gain}"></label>
+    <label>FFB strength <input data-nav type="range" id="ffbGain" min="0" max="${FFB.isPid ? 1 : 1.5}" step="0.05" value="${FFB.cfg.gain}"></label>
     <label class="chk"><input data-nav type="checkbox" id="ffbInv" ${FFB.cfg[FFB.isPid ? 'pidInvert' : 'invert'] ? 'checked' : ''}> Flip FFB direction</label>
     <h3>Rumble</h3>
     <label class="chk"><input data-nav type="checkbox" id="hOn" ${Haptics.cfg.on ? 'checked' : ''}> Rumble / vibration</label>
@@ -1139,7 +1143,7 @@ function frame(now) {
     // feedback: wheel FFB + controller rumble
     const kerb = car.W.some(w => w.contact && w.surf === 'kerb' && Math.abs(w.vx || 0) > 3) ? 1 : 0;
     const colT = (car.stN ? car.stSum / car.stN : car.steerTorque) / (car.colRatio || 7.5); car.stSum = car.stN = 0;
-    if (inp.steerMode === 'wheel') FFB.update(colT, kerb ? Math.sin(elapsed * 90) * 0.08 : 0, inp.steer * (inp.wheelDeg || 900) / 2, (Math.abs(car.slipAngle || 0) / DEG - 12) / 13); else FFB.idle();
+    if (inp.steerMode === 'wheel') FFB.update(colT, kerb ? Math.sin(elapsed * 90) * 0.08 : 0, inp.steer * (inp.wheelDeg || 900) / 2, (Math.abs(car.slipAngle || 0) / DEG - 12) / 13, Math.hypot(car.v[0], car.v[2])); else FFB.idle();
     Haptics.feel(Math.abs(car.steerTorque) / 500, clamp(((car.W[2].slipVel || 0) + (car.W[3].slipVel || 0)) / 24, 0, 1), kerb, inp.device);
   }
   applyPose(livePose());

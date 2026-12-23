@@ -18,7 +18,7 @@ const FFB = (function () {
   const cfg = Object.assign({ gain: 0.7, invert: false, limit: 0.3, damp: 0.5, pidInvert: false, pidOk: false }, Store.get('ffb', {}));
   // No power steering: steady cornering is about 25-60 N·m at the column, far more than any wheel base makes.
   // This much column torque = full force, so the feel scales down instead of sitting pinned at maximum.
-  const FULL_NM = 55;
+  const FULL_NM = 55, DAMP = 0.008;
   const LOGI = 0x046d, PIDS = [0xc24f, 0xc29b, 0xc299, 0xc29a, 0xc298, 0xc294, 0xc262], MOZA = 0x346e;
   let wheel = null, status = 'not connected';
   const supported = typeof navigator !== 'undefined' && 'hid' in navigator;
@@ -116,18 +116,21 @@ const FFB = (function () {
   const isPid = () => !!wheel && wheel.kind === 'pid';
   const ready = () => !!wheel && (!isPid() || cfg.pidOk);
 
-  // torqueNm: steering-column torque (+ = pulling to the left). wheelDeg: the wheel's angle (+ = left). slide: 0 grip .. 1 drifting
-  function update(torqueNm, extra, wheelDeg, slide) {
+  // torqueNm: steering-column torque (+ = pulling to the left). wheelDeg: the wheel's angle (+ = left). slide: 0 grip .. 1 drifting. speed: m/s
+  function update(torqueNm, extra, wheelDeg, slide, speed) {
     if (!wheel) return; if (testing) { testing = false; return; }                // driving cancels a test nudge
     const now = performance.now(); if (now - lastT < 6) return;
     const dt = Math.min(0.05, (now - lastT) / 1000); lastT = lastUp = now;
     if (!ready()) return;
     ramp = Math.min(1, ramp + dt / 1.5);                                    // ease in after a menu or a fresh connect
     if (wheelDeg != null) { if (prevDeg != null) rate += (clamp((wheelDeg - prevDeg) / dt, -3000, 3000) - rate) * Math.min(1, dt * 60); prevDeg = wheelDeg; }
-    let f = isFinite(torqueNm) ? (torqueNm / FULL_NM) * cfg.gain + (extra || 0) : 0;
+    let f = 0;
+    if (isFinite(torqueNm)) {
+      f = (torqueNm / FULL_NM) * cfg.gain;
+    }
     // direct drive has no friction of its own: damping stops it weaving hands-off at speed. In a real slide it eases
-    // off so the wheel can spin itself into the counter-steer.
-    if (isPid()) f = clamp(f, -1, 1) - rate * cfg.damp * 0.008 * (1 - 0.6 * clamp(slide || 0, 0, 1));
+    // off so the wheel can spin itself into the counter-steer, and at low speed it would only hide the feel.
+    if (isPid()) f = clamp(f, -1, 1) - rate * cfg.damp * DAMP * clamp((speed == null ? 27 : speed) / 27, 0.12, 1) * (1 - 0.6 * clamp(slide || 0, 0, 1)) + (extra || 0); else f += extra || 0;
     f = clamp(f, -1, 1) * ramp * (isPid() ? cfg.limit : 1);
     const step = (isPid() ? 12 : 40) * dt; out += clamp(f - out, -step, step);
     const inv = isPid() ? cfg.pidInvert : cfg.invert;
@@ -152,7 +155,7 @@ const FFB = (function () {
   function answer(a) {                          // 'left' | 'right' | 'none'
     if (a === 'none') { testLevel = Math.min(0.24, testLevel + 0.06); return; }
     if (a === 'right') { if (isPid()) cfg.pidInvert = !cfg.pidInvert; else cfg.invert = !cfg.invert; }
-    if (isPid()) cfg.pidOk = true;
+    if (isPid()) { if (!cfg.pidOk) { cfg.gain = 0.7; cfg.limit = 0.3; } cfg.pidOk = true; }      // first time force comes on: start gentle, whatever the sliders say
     ramp = 0; Store.set('ffb', cfg);
   }
 
@@ -169,5 +172,6 @@ const FFB = (function () {
     } catch (e) { return 'Could not read it: ' + e.message; }
   }
   function set(k, v) { cfg[k] = v; Store.set('ffb', cfg); }
-  return { connect, disconnect, saveInfo, update, idle, nudge, answer, set, cfg, supported, get status() { return status; }, get on() { return !!wheel; }, get isPid() { return isPid(); }, get ready() { return ready(); }, get out() { return out; } };
+  return { connect, disconnect, saveInfo, update, idle, nudge, answer, set, cfg, supported, get status() { return status; }, get on() { return !!wheel; }, get isPid() { return isPid(); }, get ready() { return ready(); }, get out() { return out; },
+    get note() { return !wheel ? 'FFB off: not connected' : !ready() ? 'FFB off: direction test needed (Controls)' : 'FFB ' + Math.round(Math.abs(out) * 100) + '%'; } };
 })();

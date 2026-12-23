@@ -8,4 +8,4 @@ Kart-style drift racer built on a real vehicle sim. Play: https://sketchyz28.git
 - `js/input.js` — keyboard, controllers, sim wheels (setup wizard), sequential / paddle / H-pattern shifters, touch + tilt. `js/ffb.js` — WebHID force feedback for Moza (USB PID) and Logitech G25/G27/G29/DFGT (beta). `js/haptics.js` — rumble.
 - `assets/steezkart.glb` — the SteezKart model (original design). `lib/` — three.js r160 (MIT).
 
-Build 2026-12-23e
+Build 2026-12-23f

@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-23l';
+const BUILD = '2026-12-23m';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -1168,4 +1168,19 @@ $('build').textContent = 'build ' + BUILD;
 document.querySelectorAll('[data-act=track]').forEach(b => b.textContent = 'Track: ' + track.name);
 $('title').appendChild($('build'));
 requestAnimationFrame(frame);
+// phone pause: the II button, and Android's back button / back gesture
+(function phonePause() {
+  const b = $('pauseBtn');
+  if (b) {
+    b.removeAttribute('onclick');
+    b.style.padding = '9px 20px'; b.style.fontSize = '18px'; b.style.minWidth = '56px';
+    const go = e => { e.preventDefault(); e.stopPropagation(); Input.queueTap('pause'); };
+    b.addEventListener('touchstart', go, { passive: false }); b.addEventListener('click', go);
+  }
+  if (Input.isTouch) {
+    try { history.pushState({ sk: 1 }, ''); } catch (e) {}
+    // back while driving = pause (and stay on the page); back again from a menu leaves as normal
+    addEventListener('popstate', () => { if (!panel && car && car.started) { Input.queueTap('pause'); try { history.pushState({ sk: 1 }, ''); } catch (e) {} } });
+  }
+})();
 window.__kart = { car: () => car, track, settings };   // for testing in the console

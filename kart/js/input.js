@@ -247,7 +247,7 @@ const Input = (function () {
   // ---------------- per-frame poll ----------------
   const out = { steer: 0, throttle: 0, brake: 0, handbrake: 0, steerMode: 'pad', taps: {}, device: 'keyboard', wheelDeg: 0 };
   function poll(dt) {
-    const taps = {};
+    const taps = Object.assign({}, queued); for (const k in queued) delete queued[k];   // on-screen buttons (phone pause etc.)
     const tap = c => tapped.has(c);
     // keyboard
     const kl = keys.ArrowLeft || keys.KeyA, kr = keys.ArrowRight || keys.KeyD;
@@ -322,6 +322,8 @@ const Input = (function () {
     return out;
   }
 
-  return { poll, pads, isWheel, buildTouch, showTouch, isTouch, tilt, tiltEnable, tiltOff, tiltCenter, tiltLive, touchSettings: tset,
+  const queued = {};
+  function queueTap(k) { queued[k] = 1; }
+  return { queueTap, poll, pads, isWheel, buildTouch, showTouch, isTouch, tilt, tiltEnable, tiltOff, tiltCenter, tiltLive, touchSettings: tset,
            wizardStart, wizardTick, wizardSkip, wizardCancel, wizardText, wheelMaps, rigSetting, hasGears, hasSeq, readRig: () => rigMap ? readRig() : null, get rig() { return rigMap; }, rigDevs, get last() { return last; } };
 })();

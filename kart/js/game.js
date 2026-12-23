@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-22q';
+const BUILD = '2026-12-23c';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -39,6 +39,7 @@ const GEARBOXES = {
   drift5: { name: 'Close-ratio drift 5-speed', gears: [2.80, 2.05, 1.60, 1.30, 1.10], reverse: 3.0, final: 4.30 },
   ac6: { name: 'Extra Steez Camaro 6-speed (AC car)', gears: [2.407, 1.872, 1.522, 1.294, 1.132, 1.00], reverse: 3.818, final: 3.80 },
   ac5: { name: 'Extra Steez Camaro alt 5-speed (AC ratios.rto)', gears: [3.321, 2.102, 1.608, 1.200, 0.859], reverse: 3.0, final: 3.73 },
+  camaro4: { name: 'My Camaro 4-speed', gears: [2.88, 1.75, 1.30, 1.00], reverse: 2.88, final: 3.00 },
   th400: { name: 'TH400 3-speed', gears: [2.48, 1.48, 1.00], reverse: 2.08, final: 3.73 },
 };
 // [key, label, min, max, step, toDisplay, fromDisplay, unit, group, help]
@@ -82,6 +83,10 @@ const TUNE = [
   ['aeroYawDamp', 'Aero yaw damping', 0, 60, 1, 'raw', 'Aero & balance', 'Air resisting rotation, grows with speed.'],
   ['clA', 'Downforce', 0, 2, 0.05, 'raw', 'Aero & balance', 'More grip at speed (and more drag).'],
   ['aeroRear', 'Downforce on the rear', 30, 85, 1, 'pct', 'Aero & balance', 'More on the rear = more stable at speed, less on the rear = looser.'],
+  ['tyreDF', 'Front tyre diameter', 22, 32, 0.1, 'in', 'Tyres', '245/40R18 = 25.7", 255/40R18 = 26.0". Sets the hub height, so it also moves the strut and scrub geometry.'],
+  ['tyreDR', 'Rear tyre diameter', 22, 32, 0.1, 'in', 'Tyres', 'Smaller = shorter gearing: more pull, less top speed.'],
+  ['tyreWF', 'Front tyre width', 6, 16, 0.1, 'in', 'Tyres', 'Looks only. Grip is set below.'],
+  ['tyreWR', 'Rear tyre width', 6, 16, 0.1, 'in', 'Tyres', 'Looks only. Grip is set below.'],
   ['muF', 'Front tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', ''],
   ['muR', 'Rear tyre grip', 0.7, 1.6, 0.01, 'raw', 'Tyres', 'Lower = easier to slide.'],
   ['slideGrip', 'Sliding grip (dynamic friction)', 60, 99, 1, 'pct', 'Tyres', 'Grip once the tyre is sliding, as a share of its peak (static) grip. Lower = snappier breakaway, harder to catch. Higher = lazy, holdable slides. AC Camaro: ~90%.'],
@@ -97,14 +102,26 @@ const TUNE = [
   ['powerMul', 'Engine power', 50, 200, 5, 'pct', 'Engine', ''],
   ['redline', 'Redline', 6000, 9000, 100, 'raw', 'Engine', 'rpm'],
 ];
-const setupDefaults = () => { const P = Physics.DEFAULT; const o = { gearbox: 'stock', gears: GEARBOXES.stock.gears.slice(), reverse: 3.0, final: P.final, powerMul: 1, hbClutch: true }; for (const t of TUNE) if (P[t[0]] != null) o[t[0]] = P[t[0]]; return o; };
+// engines: torque curves at the crank, N·m; `rpm` = the redline the curve was drawn for (the Redline slider stretches it)
+const ENGINES = {
+  stock: { name: 'SteezKart (313 whp)', rpm: 7300, torque: Physics.DEFAULT.torque },
+  sbc400: { name: '400 small block (500 whp / 500 wtq)', rpm: 7500,         // wheel lb-ft -> crank N·m (12% driveline loss)
+    torque: [[800, 250], [1500, 340], [2500, 410], [3500, 465], [4500, 497], [5000, 500], [5500, 472], [6000, 436], [6500, 403], [7000, 375], [7500, 335], [7700, 0]].map(([n, q]) => [n, q * 1.35582 / Physics.DEFAULT.eff]) },
+};
+function engineCurve() { const e = ENGINES[setup.engine] || ENGINES.stock, k = (setup.redline || 7300) / e.rpm; return e.torque.map(([n, t]) => [n * k, t * (setup.powerMul || 1)]); }
+function enginePeaks() {      // wheel hp / lb-ft, for the garage
+  const t = engineCurve(), eff = Physics.DEFAULT.eff * 0.73756; let hp = [0, 0], tq = [0, 0];
+  for (let i = 1; i < t.length; i++) for (let j = 0; j <= 20; j++) { const u = j / 20, n = t[i - 1][0] + (t[i][0] - t[i - 1][0]) * u, q = (t[i - 1][1] + (t[i][1] - t[i - 1][1]) * u) * eff, h = q * n / 5252; if (h > hp[0]) hp = [h, n]; if (q > tq[0]) tq = [q, n]; }
+  return `${hp[0].toFixed(0)} whp @ ${(hp[1] / 100).toFixed(0)}00 · ${tq[0].toFixed(0)} lb-ft at the wheels @ ${(tq[1] / 100).toFixed(0)}00`;
+}
+const setupDefaults = () => { const P = Physics.DEFAULT; const o = { engine: 'stock', gearbox: 'stock', gears: GEARBOXES.stock.gears.slice(), reverse: 3.0, final: P.final, powerMul: 1, hbClutch: true }; for (const t of TUNE) if (P[t[0]] != null) o[t[0]] = P[t[0]]; return o; };
 let setup = Object.assign(setupDefaults(), Store.get('setup', {}));
 const saveSetup = () => Store.set('setup', setup);
 function carParams() {
   const P = {};
   for (const t of TUNE) if (setup[t[0]] != null && t[0] !== 'powerMul') P[t[0]] = setup[t[0]];
   P.gears = setup.gears.slice(); P.final = setup.final; P.reverse = setup.reverse; P.hbClutch = setup.hbClutch; P.thermal = setup.thermal !== false; P.diff = setup.diff || 'lsd'; P.suspF = setup.suspF || 'generic'; P.suspR = setup.suspR || 'generic'; P.linkForces = setup.linkForces !== false;
-  P.torque = Physics.DEFAULT.torque.map(([r, t]) => [r * (setup.redline || 7300) / 7300, t * (setup.powerMul || 1)]);
+  P.torque = engineCurve();
   P.upRpm = (setup.redline || 7300) - 400; P.downRpm = Math.min(3400, (setup.redline || 7300) * 0.42);
   P.boost = settings.boost;
   return P;
@@ -307,6 +324,8 @@ function applyPose(pose) {
     const W = car.W[i], s = pose.wheels[i], wn = wheelNodes[i], cn = caliperNodes[i]; if (!wn) continue;
     const hub = [W.mount[0] + s.off[0], W.mount[1] - s.L + s.off[1], W.mount[2] + s.off[2]];
     wn.position.set(hub[0], hub[1], hub[2]); if (cn) cn.position.copy(wn.position);
+    // the model's tyres are 680 x 308 mm front, 740 x 368 mm rear: scale to the real size
+    { const P = car.P, d = W.front ? P.tyreDF / 0.68 : P.tyreDR / 0.74, wd = W.front ? P.tyreWF / 0.308 : P.tyreWR / 0.368; wn.scale.set(wd, d, d); if (cn) cn.scale.set(wd, d, d); }
     // steer about the kingpin (front) / toe (rear), then camber about the wheel's heading, spin about the axle
     const ax = W.front ? W.kAxis : [0, 1, 0];
     _q2.setFromAxisAngle(_v.set(ax[0], ax[1], ax[2]), s.steer + s.toe);
@@ -850,6 +869,7 @@ function buildGarage() {
     <button data-nav id="shareCopy">Copy setup code</button><button data-nav id="sharePaste">Paste setup code</button>
     <textarea id="shareBox" rows="4" style="display:none;width:100%;box-sizing:border-box;font:12px ui-monospace,monospace;background:#05080d;color:#cfe;border:1px solid #2f3e52;border-radius:8px;padding:6px"></textarea>
     <button data-nav id="shareApply" style="display:none">Load this code</button>
+    <h3>Engine</h3><label>Engine <select data-nav id="engSel">${Object.entries(ENGINES).map(([k, g]) => `<option value="${k}" ${(setup.engine || 'stock') === k ? 'selected' : ''}>${g.name}</option>`).join('')}</select></label><div class="help" id="engInfo"></div>
     <h3>Transmission</h3><label>Gearbox <select data-nav id="gbSel">${Object.entries(GEARBOXES).map(([k, g]) => `<option value="${k}" ${setup.gearbox === k ? 'selected' : ''}>${g.name}</option>`).join('')}<option value="custom" ${setup.gearbox === 'custom' ? 'selected' : ''}>Custom</option></select></label>
     <label>Gear ratios <input data-nav id="gbRatios" type="text" value="${setup.gears.join(', ')}"></label>
     <label>Final drive <input data-nav id="gbFinal" type="number" step="0.01" value="${setup.final}"></label>
@@ -876,7 +896,10 @@ function buildGarage() {
   $('shareCopy').addEventListener('click', () => shareCopy());
   $('sharePaste').addEventListener('click', () => sharePaste());
   sliderSafety(el);
-  const info = () => { const top = (setup.redline || 7300) * 2 * Math.PI / 60 / (setup.gears[setup.gears.length - 1] * setup.final) * 0.37; const [s, u] = speedText(top); $('gbInfo').textContent = `${setup.gears.length} gears · top gear redline ≈ ${s} ${u} (before drag)`; };
+  const info = () => { const top = (setup.redline || 7300) * 2 * Math.PI / 60 / (setup.gears[setup.gears.length - 1] * setup.final) * (setup.tyreDR || 0.74) / 2; const [s, u] = speedText(top); $('gbInfo').textContent = `${setup.gears.length} gears · top gear redline ≈ ${s} ${u} (before drag)`; };
+  const eng = () => { $('engInfo').textContent = enginePeaks(); }; eng();
+  $('engSel').addEventListener('change', e => { setup.engine = e.target.value; setup.redline = ENGINES[setup.engine].rpm; buildGarage(); });
+  el.querySelectorAll('input[data-k=powerMul],input[data-k=redline]').forEach(x => x.addEventListener('input', () => { eng(); info(); }));
   $('gbSel').addEventListener('change', e => { const g = GEARBOXES[e.target.value]; setup.gearbox = e.target.value; if (g) { setup.gears = g.gears.slice(); setup.final = g.final; setup.reverse = g.reverse; $('gbRatios').value = g.gears.join(', '); $('gbFinal').value = g.final; } info(); });
   $('gbRatios').addEventListener('change', e => { const g = e.target.value.split(/[ ,]+/).map(Number).filter(x => x > 0.2 && x < 8); if (g.length) { setup.gears = g; setup.gearbox = 'custom'; $('gbSel').value = 'custom'; } info(); });
   $('gbFinal').addEventListener('change', e => { const f = +e.target.value; if (f > 1 && f < 8) setup.final = f; info(); });
@@ -886,14 +909,16 @@ function buildGarage() {
   $('suspF').addEventListener('change', e => setup.suspF = e.target.value);
   $('suspR').addEventListener('change', e => setup.suspR = e.target.value);
   $('linkForces').addEventListener('change', e => setup.linkForces = e.target.checked);
-  $('presetCamaro').addEventListener('click', () => { Object.assign(setup, { suspF: 'strut', suspR: 'solid', linkForces: true, camberR: 0, ...CAMARO }); buildGarage(); });
+  $('presetCamaro').addEventListener('click', () => { Object.assign(setup, { suspF: 'strut', suspR: 'solid', linkForces: true, camberR: 0, ...CAMARO, gears: CAMARO.gears.slice() }); buildGarage(); });
   info();
 }
 // tape-measured on the real car, inches -> m
-const CAMARO = (I => ({ wheelbase: 100 * I, trackWF: 70 * I, trackWR: 66 * I,           // tyre centres (80" and 75-77" outside, 10" tyres)
-  strutTopV: 16 * I, bjV: -6 * I, lcaU: -25 * I,                                        // from hub centre; arm pivots 20" apart
-  kpi: Math.atan(9.5 / 22), scrub: 0.0206,                                                // from 43" strut tops and 62" lower heims
-  panhardH: 10.125 * I, panhardLen: 42.75 * I, taLen: 59 * I, springTrackR: 39.5 / 66 }))(0.0254);
+const CAMARO = (I => ({ wheelbase: 100 * I, trackWF: 1.7870, trackWR: 1.6754,               // tyre centres (80" and 75-77" outside, less one tyre width)
+  tyreDF: 0.6532, tyreDR: 0.6612, tyreWF: 0.245, tyreWR: 0.255,                          // 245/40R18 front, 255/40R18 rear
+  engine: 'sbc400', redline: 7500, gearbox: 'camaro4', gears: [2.88, 1.75, 1.30, 1.00], reverse: 2.88, final: 3.00,
+  strutTopV: 16 * I, bjV: -6 * I, lcaU: -0.6395,                                        // from hub centre; arm pivots 20" apart
+  kpi: Math.atan(9.5 / 22), scrub: 0.0309, caster: 6 * Math.PI / 180, trail: 0.0683,                                                // from 43" strut tops and 62" lower heims; heim 50 mm ahead of the hub + 6 deg caster = 68 mm at the ground
+  panhardH: 10.125 * I, panhardLen: 42.75 * I, taLen: 59 * I, springTrackR: 0.5988 }))(0.0254);
 function buildControls() {
   const pads = Input.pads();
   let html = `<p>Driving with: <b>${lastInp.device}</b>. Whatever you touch last takes over.</p>

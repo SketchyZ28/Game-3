@@ -66,6 +66,8 @@
     com: [0, 0.47, 0.06],                       // centre of mass in model coordinates (model origin on the ground)
     wheelbase: 2.25,                           // axle to axle, m (grows equally front and rear about the middle)
     trackWF: 1.60, trackWR: 1.66,              // track width front / rear, tyre centre to tyre centre, m (sets the hubs' side positions)
+    tyreDF: 0.68, tyreDR: 0.74,                // tyre diameter front / rear, m (hub height = half of it)
+    tyreWF: 0.308, tyreWR: 0.368,              // tyre width, m (looks only; grip is muF / muR)
     wheels: [                                  // hub positions in the model at static ride height
       { pos: [0.80, 0.34, 1.13], r: 0.34, front: true, side: 1 },
       { pos: [-0.80, 0.34, 1.13], r: 0.34, front: true, side: -1 },
@@ -205,7 +207,7 @@
   function Car(opts) {
     const P = Object.assign({}, DEFAULT, opts || {});
     this.P = P;
-    P.wheels = P.wheels.map(w => Object.assign({}, w, { pos: [w.side * (w.front ? P.trackWF : P.trackWR) / 2, w.pos[1], 0.005 + (w.front ? 1 : -1) * P.wheelbase / 2] }));
+    P.wheels = P.wheels.map(w => Object.assign({}, w, { r: (w.front ? P.tyreDF : P.tyreDR) / 2, pos: [w.side * (w.front ? P.trackWF : P.trackWR) / 2, (w.front ? P.tyreDF : P.tyreDR) / 2, 0.005 + (w.front ? 1 : -1) * P.wheelbase / 2] }));
     const m = P.mass, totalW = m * G;
     // static load share from the wheel positions and the CoM
     const zF = P.wheels[0].pos[2], zR = P.wheels[2].pos[2], wb = zF - zR;

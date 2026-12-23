@@ -613,7 +613,8 @@
       const bf = Math.atan2(V.dot(vf, left), Math.max(0.5, V.dot(vf, fwd)));
       const aLim = Math.atan(P.alphaPeakF) * lockSlip;
       const fade = clamp(1 - (Math.abs(this.slipAngle || 0) - 0.09) / 0.16, 0, 1) * clamp((vFwd - 4) / 6, 0, 1);
-      const lim = target > 0 ? Math.min(target, Math.max(0, bf + aLim)) : Math.max(target, Math.min(0, bf - aLim));
+      let lim = target > 0 ? Math.min(target, Math.max(0, bf + aLim)) : Math.max(target, Math.min(0, bf - aLim));
+      lim = target > 0 ? Math.max(lim, 0.4 * target) : Math.min(lim, 0.4 * target);   // never lock a direction out: keep >= 40% of what you ask for
       target += (lim - target) * fade;
     }
     if (padMode && P.padSteerRate > 0) {                          // smooth the stick at speed (thumbsticks snap)

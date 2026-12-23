@@ -64,12 +64,15 @@ const Input = (function () {
       <div class="tb" id="tbBrake">BRAKE</div>
       <div class="tb" id="tbHB">E-BRAKE</div>
       <div class="tb" id="tbGas">GAS</div>`;
+    const badge = document.createElement('div'); badge.id = 'tzTilt'; badge.textContent = 'TILT';
+    badge.style.cssText = 'display:none;position:absolute;left:14px;bottom:150px;padding:3px 8px;border-radius:8px;font:700 12px system-ui;color:#0b1520;background:#7fe0d0;pointer-events:none';
+    touchEl.appendChild(badge);
     rootEl.appendChild(touchEl);
     const zone = touchEl.querySelector('#tzSteer'), knob = touchEl.querySelector('#tzKnob');
     let sid = null, x0 = 0;
-    zone.addEventListener('touchstart', e => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; touch.active = true; last = 'touch'; e.preventDefault(); }, { passive: false });
+    zone.addEventListener('touchstart', e => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; touch.active = true; touch.held = true; last = 'touch'; e.preventDefault(); }, { passive: false });
     zone.addEventListener('touchmove', e => { for (const t of e.changedTouches) if (t.identifier === sid) { touch.steer = clamp(-(t.clientX - x0) / tset.sens, -1, 1); knob.style.transform = `translateX(${-touch.steer * 60}px)`; } e.preventDefault(); }, { passive: false });
-    const end = e => { for (const t of e.changedTouches) if (t.identifier === sid) { sid = null; touch.steer = 0; knob.style.transform = ''; } };
+    const end = e => { for (const t of e.changedTouches) if (t.identifier === sid) { sid = null; touch.steer = 0; touch.held = false; knob.style.transform = ''; } };
     zone.addEventListener('touchend', end); zone.addEventListener('touchcancel', end);
     const hold = (id, k) => {
       const el = touchEl.querySelector(id);
@@ -83,13 +86,13 @@ const Input = (function () {
 
   // ---------------- tilt steering (turn the phone like a wheel) ----------------
   const tilt = Object.assign({ on: false, range: 35 }, Store.get('tilt', {}));
-  let tiltA = null, tiltZero = null;
+  let tiltA = null, tiltZero = null, tiltT = 0;
   function screenAngle() { const o = screen.orientation; return o && typeof o.angle === 'number' ? o.angle : (window.orientation || 0); }
   addEventListener('devicemotion', e => {
     const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
     const a = screenAngle() * Math.PI / 180, sx = g.x * Math.cos(a) - g.y * Math.sin(a), sy = g.x * Math.sin(a) + g.y * Math.cos(a);
     if (Math.hypot(sx, sy) < 2.5) return;
-    tiltA = Math.atan2(sx, sy); if (tiltZero == null) tiltZero = tiltA;
+    tiltA = Math.atan2(sx, sy); tiltT = performance.now(); if (tiltZero == null) tiltZero = tiltA;
   });
   async function tiltEnable() {
     try { if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') { const r = await DeviceMotionEvent.requestPermission(); if (r !== 'granted') return false; } } catch (e) { return false; }
@@ -97,8 +100,9 @@ const Input = (function () {
   }
   function tiltOff() { tilt.on = false; Store.set('tilt', tilt); }
   function tiltCenter() { tiltZero = tiltA; }
+  function tiltLive() { return tilt.on && tiltA != null && performance.now() - tiltT < 600; }   // sensor actually sending?
   function tiltSteer() {
-    if (!tilt.on || tiltA == null) return 0;
+    if (!tiltLive()) return 0;
     let d = tiltA - tiltZero; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
     return clamp(-(d * 180 / Math.PI) / tilt.range, -1, 1);
   }
@@ -302,7 +306,12 @@ const Input = (function () {
     if (last === 'rig' && rigMap) { pad = readRig(); }
     let src;
     if (pad) { src = pad; out.device = pad.wheel ? 'wheel' : 'pad'; out.padId = pad.id; }
-    else if (last === 'touch') { src = { steer: tilt.on ? tiltSteer() : touch.steer, throttle: touch.gas, brake: touch.brake, handbrake: touch.hb }; out.device = 'touch'; }
+    else if (last === 'touch') {
+      // the stick always wins while you're touching it; tilt only steers when its sensor is really sending data
+      const useTilt = tiltLive() && !touch.held;
+      src = { steer: useTilt ? tiltSteer() : touch.steer, throttle: touch.gas, brake: touch.brake, handbrake: touch.hb }; out.device = 'touch';
+      if (touchEl) { const bd = touchEl.querySelector('#tzTilt'); if (bd) bd.style.display = useTilt ? 'block' : 'none'; }
+    }
     else { src = kb; out.device = 'keyboard'; }
     // keyboard always works on top of everything for menus/reset
     out.steer = src.steer; out.throttle = src.throttle; out.brake = src.brake; out.handbrake = src.handbrake; out.clutch = src.clutch || 0; out.lean = src.lean || 0; out.trick = src.trick || kb.trick || 0;
@@ -313,6 +322,6 @@ const Input = (function () {
     return out;
   }
 
-  return { poll, pads, isWheel, buildTouch, showTouch, isTouch, tilt, tiltEnable, tiltOff, tiltCenter, touchSettings: tset,
+  return { poll, pads, isWheel, buildTouch, showTouch, isTouch, tilt, tiltEnable, tiltOff, tiltCenter, tiltLive, touchSettings: tset,
            wizardStart, wizardTick, wizardSkip, wizardCancel, wizardText, wheelMaps, rigSetting, hasGears, hasSeq, readRig: () => rigMap ? readRig() : null, get rig() { return rigMap; }, rigDevs, get last() { return last; } };
 })();

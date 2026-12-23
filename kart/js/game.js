@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLDS, makeSky, buildWorld, disposeWorld } from './worlds.js';
 
-const BUILD = '2026-12-23k';
+const BUILD = '2026-12-23l';
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -931,6 +931,7 @@ function buildControls() {
     <h3>Controller</h3><div class="help">Left stick steer (up/down leans in the air) · RT gas · LT brake · A or RB e-brake (in the air: 360 trick) · LB trick · B clutch · X reset · Y camera · Back telemetry · Start pause</div>
     <h3>Phone / tablet</h3><div class="help">Drag the left side to steer, big GAS / BRAKE / E-BRAKE on the right. Or steer by tilting.</div>
     <button data-nav data-act="tilt">${Input.tilt.on ? 'Tilt steering: ON (tap to turn off)' : 'Tilt steering: off (tap to turn on)'}</button>
+    ${Input.tilt.on && !Input.tiltLive() ? '<div class="help">Tilt is on but the phone isn\'t sending motion data (it may need permission again after a reload), so the stick is steering. Tap the button twice to re-allow it.</div>' : ''}
     <h3>Connected</h3>`;
   if (!pads.length) html += '<div class="help">No controllers or wheels found yet. Press a button on one.</div>';
   for (const g of pads) html += `<div class="dev"><b>${Input.rigDevs().has(g.id) ? 'Rig' : Input.isWheel(g) ? 'Wheel' : 'Controller'}</b> ${g.id.slice(0, 70)}</div>`;

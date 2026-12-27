@@ -34,6 +34,8 @@ header input{flex:1;font:800 22px/1.1 Grandstander,system-ui;background:none;bor
 <style>
 #time{padding:8px 12px 0;display:grid;gap:6px}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.scroll{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px}.scroll>*{flex:none}
+/* no swiping with a mouse: show every button on as many lines as it takes */
+@media(hover:hover) and (pointer:fine){.scroll{flex-wrap:wrap;overflow:visible}}
 #track{position:relative;height:46px;background:var(--tile);border-radius:12px;touch-action:none;margin:0 2px}
 #track i{position:absolute;top:13px;width:20px;height:20px;margin-left:-10px;background:var(--ink);transform:rotate(45deg);border-radius:4px}#track i.on{background:var(--hot)}
 #head{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:var(--hot);border-radius:2px}
@@ -561,6 +563,8 @@ const renderCast=()=>{const pickC=c=>{closeCast();open(c)},card=(c,f)=>el('butto
 
 /* ---------- shell ---------- */
 const render=()=>{for(const b of $('tabs').children)b.setAttribute('aria-selected',b.dataset.t===tab);$('time').hidden=tab!=='animate';$('play').textContent=playing?'Pause':'Play';tip();({build:renderBuild,draw:renderDraw,animate:renderAnimate,story:renderStory,export:renderExport})[tab]();need=true};
+/* rows that still slide (touch laptops): the mouse wheel moves them */
+addEventListener('wheel',e=>{const r=e.target.closest?.('.scroll');if(r&&r.scrollWidth>r.clientWidth+1&&!e.ctrlKey&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){const was=r.scrollLeft;r.scrollLeft+=e.deltaY;if(r.scrollLeft!==was)e.preventDefault()}},{passive:false});
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t||t===tab)return;tab=t;dz=1;panel.scrollTop=0;panel.replaceChildren();render()};
 $('cast').onclick=renderCast;$('undo').onclick=undo;$('name').onchange=()=>{cur.name=$('name').value.trim()||'New character';$('name').value=cur.name;commit()};$('zin').onclick=()=>{dz=clamp(dz*1.25,.4,4);need=true};$('zout').onclick=()=>{dz=clamp(dz/1.25,.4,4);need=true};
 addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)&&e.target.type!=='range')return;if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();undo()}else if(e.key===' '&&tab==='animate'&&e.target.tagName!=='BUTTON'){e.preventDefault();setPlay(!playing)}else if(e.key==='Escape')closeCast()});

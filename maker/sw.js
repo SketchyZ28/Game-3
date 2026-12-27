@@ -1,4 +1,4 @@
-const V='charmaker-f1880c15',CORE=['./','manifest.webmanifest','icon-192.png','icon-512.png'];
+const V='charmaker-pcrows1',CORE=['./','manifest.webmanifest','icon-192.png','icon-512.png'];
 addEventListener('install',e=>{skipWaiting();e.waitUntil(caches.open(V).then(c=>c.addAll(CORE)))});
 addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith('charmaker-')&&n!==V).map(n=>caches.delete(n)))).then(()=>clients.claim())));
 /* newest copy when online, saved copy when not */

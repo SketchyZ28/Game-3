@@ -154,7 +154,7 @@ const SLOTS={head:'Head',eye:'Eyes',pupil:'Pupils',nose:'Nose',mouth:'Mouth',tor
 
 /* ---------- color and shape helpers ---------- */
 const mc={};const mix=(a,b,k)=>{const q=a+b+k;if(mc[q])return mc[q];const h=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)),A=h(a),B=h(b);return mc[q]='#'+A.map((v,i)=>Math.round(v+(B[i]-v)*k).toString(16).padStart(2,'0')).join('')};
-let C,g,pass='both',far=0,LW=2.6;
+let C,g,pass='both',far=0,LW=1.75;
 const col=k=>{let v=C.col[k]||(/^#[0-9a-f]{6}$/i.test(k)?k:'#888888');return far?mix(v,C.col.line,.24):v};
 const dk=(k,a=.3)=>mix(col(k),C.col.line,a),lt=(k,a=.35)=>mix(col(k),'#ffffff',a);
 const spline=pts=>{const p=new Path2D(),n=pts.length,T=i=>{const a=pts[(i+n-1)%n],b=pts[i%n],c=pts[(i+1)%n];return b[2]?[0,0]:[(c[0]-a[0])/6,(c[1]-a[1])/6]};p.moveTo(pts[0][0],pts[0][1]);for(let i=0;i<n;i++){const a=pts[i],b=pts[(i+1)%n],s=T(i),e=T((i+1)%n);p.bezierCurveTo(a[0]+s[0],a[1]+s[1],b[0]-e[0],b[1]-e[1],b[0],b[1])}p.closePath();return p};
@@ -368,7 +368,7 @@ const EASE={smooth:x=>x*x*(3-2*x),snap:x=>1-Math.pow(1-x,3),linear:x=>x,hold:()=
 const poseAt=(an,t)=>{const k=an.keys,n=k.length;if(n===1)return k[0].p;let i=-1;for(let j=0;j<n;j++)if(k[j].t<=t+1e-6)i=j;let a,b,u;if(i<0){if(!an.loop)return k[0].p;a=k[n-1];b=k[0];u=(t+1-a.t)/(b.t+1-a.t)}else if(i===n-1){if(!an.loop)return k[i].p;a=k[i];b=k[0];u=(t-a.t)/(b.t+1-a.t||1)}else{a=k[i];b=k[i+1];u=(t-a.t)/(b.t-a.t||1)}u=EASE[a.e||'smooth'](clamp(u,0,1));const o={};for(const q in P0)o[q]=q==='f'?a.p.f:a.p[q]+(b.p[q]-a.p[q])*u;return o};
 
 /* ---------- draw a whole character; origin is the floor between the feet ---------- */
-const drawChar=(ctx,c,an,t,pose,fx=true)=>{g=ctx;C=c;pass='both';far=0;LW=2.6*c.b.line;const p=pose||poseAt(an,t),s=solve(c,p),d=s.d,cyc=Math.max(1,Math.round(an.d/900)),st={ph:TAU*cyc*t,wind:an.wind||0,face:p.f,ex:p.ex||0,ey:p.ey||0};
+const drawChar=(ctx,c,an,t,pose,fx=true)=>{g=ctx;C=c;pass='both';far=0;LW=1.75*c.b.line;const p=pose||poseAt(an,t),s=solve(c,p),d=s.d,cyc=Math.max(1,Math.round(an.d/900)),st={ph:TAU*cyc*t,wind:an.wind||0,face:p.f,ex:p.ex||0,ey:p.ey||0};
  if(fx&&an.aura){const k=.5+.5*Math.sin(TAU*Math.round(an.d/250)*t),cx=(s.hip[0]+s.neck[0])/2,cy=(s.hip[1]+s.neck[1])/2;for(const[r,a]of[[132,.22],[100,.3]]){const q=new Path2D(),N=22;for(let i=0;i<N*2;i++){const A=i/N*Math.PI,R=r*(i%2?.78:1+.12*Math.sin(i*2.3+st.ph*2))*(1+k*.07);const x=cx+Math.cos(A)*R*.8,y=cy+Math.sin(A)*R;i?q.lineTo(x,y):q.moveTo(x,y)}q.closePath();g.save();g.globalAlpha*=a;g.fillStyle=c.col.accent;g.fill(q);g.restore()}}
  if(fx&&an.trail&&an.trail!=='none'){const pts=[];for(let i=0;i<=12;i++){let u=t-i*13/an.d;if(u<0){if(!an.loop)break;u+=1}const z=solve(c,poseAt(an,u));if(an.trail==='weapon')pts.push(c.weapon==='none'?[z.ha,dn(z.ha,z.A2,-16)]:[z.tip,z.mid]);else if(an.trail==='hand'){const q=Math.hypot(z.hb[0]-z.sb[0],z.hb[1]-z.sb[1]);pts.push([off2(z.hb,z.B2,-12,6),off2(z.hb,z.B2,12,6)])}else pts.push([off2(z.fa,z.L2,14,8),off2(z.fa,z.L2,-10,-6)])}
   for(let i=0;i<pts.length-1;i++){const a=pts[i],b=pts[i+1],m=Math.hypot(a[0][0]-b[0][0],a[0][1]-b[0][1]);if(m<2)continue;g.save();g.globalAlpha*=clamp(m/9,0,1)*.75*(1-i/pts.length);g.fillStyle=mix(c.col.accent,'#ffffff',.45);g.fill(poly(...a[0],...a[1],...b[1],...b[0]));g.restore()}}
@@ -414,7 +414,7 @@ const HAND=[['neck','t'],['head','n'],['hip','hip'],['ea','a1'],['ha','A'],['eb'
 const handles=s=>HAND.filter(h=>h[0]!=='tip'||cur.weapon!=='none').map(([k,m])=>({m,p:k==='head'?dn(s.head,s.H,-s.d.R*.9):s[k]}));
 const paint=()=>{cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,VW,VH);
  if(tab==='draw'){const pl=tool==='place'&&FKEY[slot],b=pl?BOX.head:BOX[slot],s=Math.min(VW,VH)/b[0]*dz*.94;view={x:VW/2,y:VH/2-b[1]*s,s};cx.save();cx.translate(view.x,view.y);cx.scale(s,s);
-  g=cx;C=cur;pass='both';far=0;LW=2.6*cur.b.line;const st={ph:0,wind:.15,face:'normal'};if(slot==='head'||pl){PART.head(st);art('head',false)}else if(slot==='nose')ownNose();else if(slot==='mouth')ownMouth();else if(slot==='eye'||slot==='pupil')ownEye(false,0,0);else{art(slot,true);if(slot==='weapon'&&cur.weapon==='none')0;PART[slot](st);art(slot,false)}
+  g=cx;C=cur;pass='both';far=0;LW=1.75*cur.b.line;const st={ph:0,wind:.15,face:'normal'};if(slot==='head'||pl){PART.head(st);art('head',false)}else if(slot==='nose')ownNose();else if(slot==='mouth')ownMouth();else if(slot==='eye'||slot==='pupil')ownEye(false,0,0);else{art(slot,true);if(slot==='weapon'&&cur.weapon==='none')0;PART[slot](st);art(slot,false)}
   if(guide&&gshow){const w=b[0]*.8*gsize,h=w*guide.height/guide.width;cx.globalAlpha=.5;cx.drawImage(guide,-w/2,b[1]-h/2,w,h);cx.globalAlpha=1}
   if(drag?.st)stroke1(drag.st,slot);
   if(tool==='shape'){const q=cur.shape[slot]||defShape(cur,slot);cx.lineWidth=2/s;cx.strokeStyle='#e8391c';cx.setLineDash([6/s,4/s]);cx.stroke(spline(q));cx.setLineDash([]);q.forEach((p,i)=>{cx.beginPath();if(p[2])cx.rect(p[0]-6/s,p[1]-6/s,12/s,12/s);else cx.arc(p[0],p[1],7/s,0,TAU);cx.fillStyle=i===ptSel?'#e8391c':'#ffffff';cx.fill();cx.strokeStyle='#e8391c';cx.lineWidth=2.5/s;cx.stroke()})}
